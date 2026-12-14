@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="yasm – Status der überwachten Dienste">
-<title>yasm</title>
+<meta name="description" content="yasmon – Status der überwachten Dienste">
+<title>yasmon</title>
 <link rel="stylesheet" href="style.css">
 <style>
   table.st tr.detail td { background: var(--bg); padding: .8rem 1rem 1rem; cursor: default; white-space: normal; }
@@ -53,7 +53,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">yasm</div>
+  <div class="brand">yasmon</div>
   <nav><a href="./" class="active">Status</a><a href="admin">Admin</a></nav>
   <span id="summary" class="sum unknown">lade…</span>
   <div class="spacer"></div>
@@ -97,7 +97,7 @@ function notifyChanges(monitors) {
     for (const m of monitors) {
       const was = prev[m.name];
       if (was && was !== m.state && (m.state === 'fail' || (was === 'fail' && m.state === 'ok'))) {
-        new Notification(`yasm: ${m.name} ist ${m.state.toUpperCase()}`, { body: m.msg, tag: 'yasm-' + m.name });
+        new Notification(`yasmon: ${m.name} ist ${m.state.toUpperCase()}`, { body: m.msg, tag: 'yasmon-' + m.name });
       }
     }
   }
@@ -176,14 +176,14 @@ async function render() {
     sum.className = 'sum ' + (!monitors.length ? 'unknown' : fails ? 'fail' : 'ok');
     sum.textContent = !monitors.length ? 'Noch keine Checks'
       : fails ? `✕ ${fails} von ${monitors.length} gestört` : `✓ Alle ${monitors.length} OK`;
-    document.title = (fails ? `(${fails}) ` : '') + 'yasm';
+    document.title = (fails ? `(${fails}) ` : '') + 'yasmon';
     document.body.classList.toggle('has-fail', fails > 0);
     document.body.classList.toggle('all-ok', monitors.length > 0 && !fails);
     document.getElementById('updated').textContent = new Date().toLocaleTimeString();
   } catch (e) {
     const sum = document.getElementById('summary');
     sum.className = 'sum fail';
-    sum.textContent = '! yasm nicht erreichbar';
+    sum.textContent = '! yasmon nicht erreichbar';
   }
 }
 

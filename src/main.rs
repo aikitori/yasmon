@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::task::JoinHandle;
 
-// ---------- Grund-Config (yasm.toml) ----------
+// ---------- Grund-Config (yasmon.toml) ----------
 
 #[derive(Deserialize)]
 struct Config {
@@ -23,7 +23,7 @@ struct Config {
 }
 
 fn default_db() -> String {
-    "yasm.db".into()
+    "yasmon.db".into()
 }
 
 #[derive(Deserialize)]
@@ -367,7 +367,7 @@ pub fn die(msg: String) -> ! {
 
 #[tokio::main]
 async fn main() {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "yasm.toml".into());
+    let path = std::env::args().nth(1).unwrap_or_else(|| "yasmon.toml".into());
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let cfg: Config = toml::from_str(&text).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let db = db::Db::open(&cfg.db).unwrap_or_else(|e| die(format!("{}: {e}", cfg.db)));

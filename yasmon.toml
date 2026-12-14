@@ -1,5 +1,5 @@
 # Grundeinstellungen. Die Checks selbst werden unter /admin angelegt (gespeichert in der DB).
-db = "yasm.db"
+db = "yasmon.db"
 
 [web]
 listen = "0.0.0.0:8080"
@@ -7,10 +7,10 @@ listen = "0.0.0.0:8080"
 # Erzeugen z. B. mit: openssl rand -hex 24
 admin_token = "bitte-aendern"
 # Zusätzlich HTTPS (nötig u. a. für Browser-Benachrichtigungen im LAN).
-# Ohne tls_cert/tls_key erzeugt yasm ein selbstsigniertes Zertifikat (yasm-cert.pem/yasm-key.pem neben der DB).
+# Ohne tls_cert/tls_key erzeugt yasmon ein selbstsigniertes Zertifikat (yasmon-cert.pem/yasmon-key.pem neben der DB).
 https_listen = "0.0.0.0:8443"
-# tls_cert = "/etc/ssl/yasm/fullchain.pem"
-# tls_key  = "/etc/ssl/yasm/privkey.pem"
+# tls_cert = "/etc/ssl/yasmon/fullchain.pem"
+# tls_key  = "/etc/ssl/yasmon/privkey.pem"
 
 [defaults]
 interval = "60s"

@@ -269,7 +269,7 @@ fn broker(key: &BrokerKey) -> Arc<Broker> {
     let id = map.len(); // eindeutig je Broker, solange die Map nur wächst
     map.entry(key.clone())
         .or_insert_with(|| {
-            let mut o = MqttOptions::new(format!("yasm-{}-{id}", std::process::id()), &key.host, key.port);
+            let mut o = MqttOptions::new(format!("yasmon-{}-{id}", std::process::id()), &key.host, key.port);
             o.set_clean_session(true);
             if let Some(u) = &key.username {
                 o.set_credentials(u, key.password.clone().unwrap_or_default());
@@ -449,7 +449,7 @@ async fn script(command: &str) -> Result<String, String> {
     run(Command::new("sh").args(["-c", command])).await
 }
 
-// ponytail: System-ssh statt SSH-Bibliothek – nutzt ~/.ssh/config, Schlüssel und known_hosts des yasm-Benutzers
+// ponytail: System-ssh statt SSH-Bibliothek – nutzt ~/.ssh/config, Schlüssel und known_hosts des yasmon-Benutzers
 async fn ssh(target: &str, port: Option<u16>, command: &str, timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new("ssh");
     cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]) // nie nach Passwort fragen

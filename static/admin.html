@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="yasm – Checks verwalten">
-<title>yasm – Admin</title>
+<meta name="description" content="yasmon – Checks verwalten">
+<title>yasmon – Admin</title>
 <link rel="stylesheet" href="style.css">
 <style>
   .grid { display: grid; grid-template-columns: 11rem 1fr; gap: .7rem 1rem; align-items: center; max-width: 720px; }
@@ -41,7 +41,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">yasm</div>
+  <div class="brand">yasmon</div>
   <nav><a href="./">Status</a><a href="admin" class="active">Admin</a></nav>
   <div class="spacer"></div>
   <button type="button" id="logoutBtn" class="ghost" hidden>Abmelden</button>
@@ -52,7 +52,7 @@
 <div id="login" class="card login" hidden>
   <div class="pad">
     <h2>Anmelden</h2>
-    <p class="muted">Token = <code>admin_token</code> aus der <code>yasm.toml</code>.</p>
+    <p class="muted">Token = <code>admin_token</code> aus der <code>yasmon.toml</code>.</p>
     <form id="loginForm">
       <input id="token" type="password" placeholder="Admin-Token" autocomplete="current-password" aria-label="Admin-Token">
       <button class="primary">Anmelden</button>
@@ -152,7 +152,7 @@
 // Feld: [key, art, beschriftung, platzhalter]; art: text|num|bool|dur|list
 const COMMON = [
   ['name', 'text', 'Name', ''],
-  ['interval', 'dur', 'Intervall', 'Standard aus yasm.toml, z. B. 60s'],
+  ['interval', 'dur', 'Intervall', 'Standard aus yasmon.toml, z. B. 60s'],
   ['timeout', 'dur', 'Timeout', 'z. B. 10s'],
   ['fail_after', 'num', 'FAIL nach n Fehlern', '1'],
   ['depends', 'list', 'Abhängig von', 'Namen, kommagetrennt'],
@@ -180,7 +180,7 @@ const TYPES = {
 const fieldsOf = type => [COMMON[0], ...(TYPES[type] || []), ...COMMON.slice(1)];
 const findField = (type, key) => fieldsOf(type).find(f => f[0] === key);
 
-let token = localStorage.getItem('yasm_token') || '';
+let token = localStorage.getItem('yasmon_token') || '';
 let monitors = [];
 let editing = null; // Name des bearbeiteten Checks, null = neu
 
@@ -482,12 +482,12 @@ async function load() {
   render();
 }
 
-function logout() { token = ''; localStorage.removeItem('yasm_token'); $('main').hidden = true; $('login').hidden = false; $('logoutBtn').hidden = true; }
+function logout() { token = ''; localStorage.removeItem('yasmon_token'); $('main').hidden = true; $('login').hidden = false; $('logoutBtn').hidden = true; }
 
 $('loginForm').onsubmit = async ev => {
   ev.preventDefault();
   token = $('token').value.trim();
-  try { await load(); localStorage.setItem('yasm_token', token); $('msg').className = ''; }
+  try { await load(); localStorage.setItem('yasmon_token', token); $('msg').className = ''; }
   catch (e) { show(e.message); }
 };
 $('form').onsubmit = save;

@@ -1,6 +1,6 @@
 /target
 # Laufzeitdaten: Checks, Verlauf, Webhook-URLs mit Geheimnis
-yasm.db*
+yasmon.db*
 # selbstsigniertes HTTPS-Zertifikat samt privatem Schlüssel
-yasm-key.pem
-yasm-cert.pem
+yasmon-key.pem
+yasmon-cert.pem

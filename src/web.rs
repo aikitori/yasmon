@@ -22,7 +22,7 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
             .unwrap_or_else(|e| die(format!("https: {} / {}: {e}", cert.display(), key.display())));
         let sock: std::net::SocketAddr = addr.parse().unwrap_or_else(|e| die(format!("https_listen '{addr}': {e}")));
         let r = router.clone();
-        eprintln!("yasm läuft auf https://{addr}");
+        eprintln!("yasmon läuft auf https://{addr}");
         tokio::spawn(async move {
             if let Err(e) = axum_server::bind_rustls(sock, tls).serve(r.into_make_service()).await {
                 die(format!("https {addr}: {e}"));
@@ -31,7 +31,7 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
     }
     let listener =
         tokio::net::TcpListener::bind(&web.listen).await.unwrap_or_else(|e| die(format!("{}: {e}", web.listen)));
-    eprintln!("yasm läuft auf http://{}", web.listen);
+    eprintln!("yasmon läuft auf http://{}", web.listen);
     axum::serve(listener, router).await.unwrap_or_else(|e| die(format!("http: {e}")));
 }
 
@@ -87,7 +87,7 @@ async fn history(State(app): S, Query(q): Query<HistQ>) -> Result<Json<Vec<crate
 
 fn auth(app: &App, h: &HeaderMap) -> Result<(), Fail> {
     let Some(token) = &app.token else {
-        return Err((StatusCode::FORBIDDEN, "Admin gesperrt: [web] admin_token in yasm.toml setzen".into()));
+        return Err((StatusCode::FORBIDDEN, "Admin gesperrt: [web] admin_token in yasmon.toml setzen".into()));
     };
     let given =
         h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
@@ -242,7 +242,7 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
     auth(&app, &h)?;
     let sink = crate::parse_sinks(&[v]).map_err(bad)?.pop().unwrap();
     let demo = crate::Status {
-        name: "yasm Testnachricht".into(),
+        name: "yasmon Testnachricht".into(),
         kind: "test",
         state: crate::State::Fail,
         msg: "Wenn du das liest, funktioniert die Benachrichtigung.".into(),
@@ -268,7 +268,7 @@ fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::P
         _ => return Err("tls_cert und tls_key nur zusammen angeben".into()),
     }
     let dir = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let (cert, key) = (dir.join("yasm-cert.pem"), dir.join("yasm-key.pem"));
+    let (cert, key) = (dir.join("yasmon-cert.pem"), dir.join("yasmon-key.pem"));
     // vorhandenes wiederverwenden, außer es läuft in < 30 Tagen ab
     let days_left = std::fs::read(&cert).ok().and_then(|pem| {
         let (_, p) = x509_parser::pem::parse_x509_pem(&pem).ok()?;
@@ -305,7 +305,7 @@ fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::P
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600) // privater Schlüssel: nur für den yasm-Benutzer lesbar
+            .mode(0o600) // privater Schlüssel: nur für den yasmon-Benutzer lesbar
             .open(&key)
             .map_err(|e| format!("{}: {e}", key.display()))?;
         f.write_all(ck.signing_key.serialize_pem().as_bytes()).map_err(|e| e.to_string())?;

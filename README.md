@@ -1,6 +1,6 @@
-# yasm – yet another status monitor
+# yasmon – yet another status monitor
 
-[![build](https://github.com/aikitori/yasm/actions/workflows/build.yml/badge.svg)](https://github.com/aikitori/yasm/actions/workflows/build.yml)
+[![build](https://github.com/aikitori/yasmon/actions/workflows/build.yml/badge.svg)](https://github.com/aikitori/yasmon/actions/workflows/build.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![platform](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
@@ -36,7 +36,7 @@ page and the configuration. The UI is in German.
   and a response-time chart, browser notifications on failure and recovery
 - Admin area protected by a token: create and edit checks in forms, tags as chips, name suggestions for
   dependencies, mass import from CSV (`;` or `,`, Excel-friendly)
-- HTTP and HTTPS; without your own certificate yasm creates a self-signed one and reuses it
+- HTTP and HTTPS; without your own certificate yasmon creates a self-signed one and reuses it
 
 **History and alerts**
 - Every result is stored in SQLite. Older data is thinned out automatically (raw for 2 days, then 10-minute,
@@ -50,18 +50,18 @@ Requires Linux with `ping`, plus `systemctl` and `ssh` if you use those checks.
 
 ```sh
 cargo build --release
-cp yasm.toml /etc/yasm.toml        # set admin_token!
-./target/release/yasm /etc/yasm.toml
+cp yasmon.toml /etc/yasmon.toml        # set admin_token!
+./target/release/yasmon /etc/yasmon.toml
 ```
 
 Then open `http://localhost:8080/` for the status page and `http://localhost:8080/admin` to add checks.
 
 ## Configuration
 
-`yasm.toml` only holds the basics, checks and notifications live in the database and are edited in the web UI:
+`yasmon.toml` only holds the basics, checks and notifications live in the database and are edited in the web UI:
 
 ```toml
-db = "yasm.db"
+db = "yasmon.db"
 
 [web]
 listen = "0.0.0.0:8080"
@@ -90,7 +90,7 @@ Room temperature;mqtt;192.0.2.10;;1883;home/+/temp;temp;> 18;;mqtt
 ## Security
 
 - The admin token protects everything that can run commands (`script`, `ssh`); keep it secret and prefer HTTPS.
-- Checks run as the user running yasm. `ssh` checks use that user's keys, `~/.ssh/config` and `known_hosts`
+- Checks run as the user running yasmon. `ssh` checks use that user's keys, `~/.ssh/config` and `known_hosts`
   (new hosts are accepted on first contact).
 - The database contains webhook URLs and MQTT passwords – do not commit it.
 
