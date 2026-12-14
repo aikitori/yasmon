@@ -38,6 +38,11 @@
   .tabs a:hover { color: var(--text); }
   .tabs a.on { color: var(--text); border-bottom-color: var(--accent); }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #bulk { position: sticky; top: 0; z-index: 2; }
+  #bulk .bar { align-items: center; flex-wrap: wrap; }
+  #bulk select { width: auto; }
+  #bulkValue { flex: 1; min-width: 16rem; }
+  td.sel, th.sel { width: 1.5rem; }
   details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
   details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
 </style>
@@ -90,9 +95,20 @@
     </div>
   </div>
 
+  <div id="bulk" class="card" hidden>
+    <div class="pad bar">
+      <strong id="bulkCount"></strong>
+      <select id="bulkField" aria-label="Feld"></select>
+      <select id="bulkMode" aria-label="Aktion"></select>
+      <span id="bulkValue"></span>
+      <button type="button" class="primary" id="bulkApply">Anwenden</button>
+      <button type="button" class="ghost" id="bulkClear">Auswahl aufheben</button>
+    </div>
+  </div>
+
   <div class="card">
     <table>
-      <thead><tr><th>Name</th><th>Ziel</th><th>Intervall</th><th>Abhängig von</th><th></th></tr></thead>
+      <thead><tr><th class="sel"><input type="checkbox" id="all" aria-label="Alle sichtbaren auswählen"></th><th>Name</th><th>Ziel</th><th>Intervall</th><th>Abhängig von</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
@@ -186,6 +202,7 @@ const findField = (type, key) => fieldsOf(type).find(f => f[0] === key);
 let token = localStorage.getItem('yasmon_token') || '';
 let monitors = [];
 let editing = null; // Name des bearbeiteten Checks, null = neu
+const selected = new Set(); // Namen für die Massenbearbeitung
 
 const $ = id => document.getElementById(id);
 function show(text, ok) { const m = $('msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; if (ok) setTimeout(() => m.className = '', 3000); }
@@ -236,17 +253,26 @@ function render() {
   $('rows').replaceChildren(...shown.map(m => {
     const tr = el('tr');
     if (m.disabled) tr.style.opacity = .55;
+    const sel = el('td', 'sel'), box = el('input');
+    Object.assign(box, { type: 'checkbox', checked: selected.has(m.name) });
+    box.setAttribute('aria-label', `${m.name} auswählen`);
+    box.onchange = () => { box.checked ? selected.add(m.name) : selected.delete(m.name); render(); };
+    sel.append(box);
     const name = el('td');
     name.append(el('strong', '', m.name), ' ', el('span', 'tag', m.type));
     if (m.disabled) name.append(' ', el('span', 'tag', 'deaktiviert'));
     for (const t of m.tags || []) name.append(' ', el('span', 'chip', t));
     const actions = el('td', 'actions');
     actions.append(button('Bearbeiten', 'ghost', () => openEditor(m)), ' ', button('Löschen', 'danger ghost', () => del(m.name)));
-    tr.append(name, el('td', 'target', target(m)), el('td', 'muted', m.interval || 'Standard'),
+    tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted', m.interval || 'Standard'),
               el('td', 'muted', (m.depends || []).join(', ') || '–'), actions);
     return tr;
   }));
-  if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="5" class="empty">Noch keine Checks – „+ Neuer Check“ oder CSV importieren.</td></tr>';
+  $('all').checked = shown.length > 0 && shown.every(m => selected.has(m.name));
+  $('all').onchange = () => { for (const m of shown) $('all').checked ? selected.add(m.name) : selected.delete(m.name); render(); };
+  $('bulk').hidden = !selected.size;
+  $('bulkCount').textContent = `${selected.size} ausgewählt:`;
+  if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="6" class="empty">Noch keine Checks – „+ Neuer Check“ oder CSV importieren.</td></tr>';
 }
 
 function openEditor(m) {
@@ -394,6 +420,67 @@ async function del(name) {
   catch (e) { show(e.message); }
 }
 
+// ---------- Massenbearbeitung: ausgewählte Checks ändern, Speichern über den Import (alles oder nichts) ----------
+
+const BULK = ['depends', 'tags', 'interval', 'timeout', 'fail_after', 'disabled'];
+const bulkField = () => { const key = $('bulkField').value; return [key, findField('ping', key)[1]]; };
+
+function bulkModes() {
+  const [, kind] = bulkField();
+  const modes = kind === 'list' ? { add: 'hinzufügen', remove: 'entfernen', set: 'ersetzen durch' }
+    : kind === 'bool' ? { on: 'deaktivieren', off: 'aktivieren' }
+    : { set: 'setzen auf', unset: 'auf Standard zurücksetzen' };
+  $('bulkMode').replaceChildren(...Object.entries(modes).map(([v, t]) => new Option(t, v)));
+  bulkValueInput();
+}
+
+function bulkValueInput() {
+  const [key, kind] = bulkField();
+  let w = [];
+  if (kind === 'list') w = [chipInput('bulk', [], SUGGEST[key], 'Werte…')];
+  else if ($('bulkMode').value === 'set') {
+    const i = el('input');
+    Object.assign(i, { type: 'text', id: 'f_bulk', placeholder: findField('ping', key)[3] });
+    w = [i];
+  }
+  $('bulkValue').replaceChildren(...w);
+}
+
+async function bulkApply() {
+  const [key, kind] = bulkField(), mode = $('bulkMode').value, i = $('f_bulk');
+  try {
+    const v = kind === 'list' ? [...new Set([...i.closest('.chipbox').values, ...toValue('list', i.value) || []])]
+      : i ? toValue(kind, i.value) : undefined;
+    if ((mode === 'add' || mode === 'remove' || (mode === 'set' && kind !== 'list')) && (v === undefined || v.length === 0))
+      throw new Error('Wert fehlt');
+    const changed = monitors.filter(m => selected.has(m.name)).map(m => {
+      m = structuredClone(m);
+      const own = x => !(key === 'depends' && x === m.name); // nicht von sich selbst abhängig
+      const cur = m[key] || [];
+      let nv; // undefined = Feld entfernen (Standard)
+      if (mode === 'add') nv = [...new Set([...cur, ...v])].filter(own);
+      else if (mode === 'remove') nv = cur.filter(x => !v.includes(x));
+      else if (mode === 'set') nv = kind === 'list' ? v.filter(own) : v;
+      else if (mode === 'on') nv = true;
+      if (nv === undefined || (Array.isArray(nv) && !nv.length)) delete m[key]; else m[key] = nv;
+      return m;
+    });
+    const what = `${$('bulkField').selectedOptions[0].text} ${$('bulkMode').selectedOptions[0].text}${i ? ' ' + [v].flat().join(', ') : ''}`;
+    if (!confirm(`${changed.length} Checks ändern: ${what}?`)) return;
+    await api('POST', 'monitors/import', changed);
+    show(`${changed.length} Checks geändert`, true);
+    await load();
+    bulkValueInput();
+  } catch (e) { show(e.message); }
+}
+
+$('bulkField').replaceChildren(...BULK.map(k => new Option(k === 'disabled' ? 'Check' : findField('ping', k)[2], k)));
+$('bulkField').onchange = bulkModes;
+$('bulkMode').onchange = bulkValueInput;
+$('bulkApply').onclick = bulkApply;
+$('bulkClear').onclick = () => { selected.clear(); render(); };
+bulkModes();
+
 // RFC-4180-CSV mit ; oder , (Excel-DE nimmt ;)
 function parseCSV(text) {
   text = text.replace(/^﻿/, '');
@@ -514,6 +601,7 @@ async function load() {
   sinks = await api('GET', 'sinks');
   renderSinks();
   monitors = await api('GET', 'monitors');
+  for (const n of selected) if (!monitors.some(m => m.name === n)) selected.delete(n);
   $('login').hidden = true; $('main').hidden = false; $('logoutBtn').hidden = false;
   render();
 }
