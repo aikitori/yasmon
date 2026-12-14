@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="yasm – Checks verwalten">
+<title>yasm – Admin</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .grid { display: grid; grid-template-columns: 11rem 1fr; gap: .7rem 1rem; align-items: center; max-width: 720px; }
+  .grid label { color: var(--muted); font-size: .9rem; font-weight: 500; }
+  .chipbox { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding: .3rem .4rem; min-height: 2.4rem;
+             border: 1px solid var(--line); border-radius: 8px; background: var(--bg); cursor: text; }
+  .chipbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .chipbox .chips { display: contents; }
+  .chipbox .chip { display: inline-flex; align-items: center; gap: .2rem; font-size: .8rem; padding: .1rem .2rem .1rem .55rem; }
+  .chipbox .chip .x { border: 0; background: none; color: inherit; padding: 0 .3rem; font-size: 1rem; line-height: 1; opacity: .7; }
+  .chipbox .chip .x:hover { opacity: 1; }
+  .chipbox input { flex: 1; min-width: 9rem; border: 0; background: none; box-shadow: none; padding: .2rem; }
+  .chipbox input:focus { box-shadow: none; }
+  .grid .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: .3rem 0; }
+  .login { max-width: 420px; margin: 4rem auto; }
+  .login form { display: flex; gap: .5rem; }
+  td.actions { white-space: nowrap; text-align: right; }
+  main { max-width: none; padding: 1rem; }
+  table th, table td { padding: .28rem .7rem; font-size: .85rem; }
+  table td.actions button { padding: .15rem .6rem; font-size: .8rem; }
+  tbody tr:nth-child(even) { background: color-mix(in srgb, var(--idle-bg) 55%, transparent); }
+  td.target { font-family: ui-monospace, monospace; font-size: .85rem; color: var(--muted); }
+  .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: 1.2rem; }
+  .toolbar h1 { font-size: 1.3rem; margin: 0 auto 0 0; letter-spacing: -.02em; }
+  .toolbar #q { margin-right: auto; }
+  .tabs { display: flex; gap: .2rem; border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+  .tabs a { padding: .55rem 1rem; text-decoration: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tabs a:hover { color: var(--text); }
+  .tabs a.on { color: var(--text); border-bottom-color: var(--accent); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">yasm</div>
+  <nav><a href="./">Status</a><a href="admin" class="active">Admin</a></nav>
+  <div class="spacer"></div>
+  <button type="button" id="logoutBtn" class="ghost" hidden>Abmelden</button>
+</header>
+<main>
+<div id="msg" role="status"></div>
+
+<div id="login" class="card login" hidden>
+  <div class="pad">
+    <h2>Anmelden</h2>
+    <p class="muted">Token = <code>admin_token</code> aus der <code>yasm.toml</code>.</p>
+    <form id="loginForm">
+      <input id="token" type="password" placeholder="Admin-Token" autocomplete="current-password" aria-label="Admin-Token">
+      <button class="primary">Anmelden</button>
+    </form>
+  </div>
+</div>
+
+<div id="main" hidden>
+  <nav class="tabs" aria-label="Bereich">
+    <a href="#checks" id="tab-checks">Checks <span id="count" class="muted"></span></a>
+    <a href="#sinks" id="tab-sinks">Benachrichtigungen <span id="sinkCount" class="muted"></span></a>
+  </nav>
+  <section id="checks">
+  <div class="toolbar">
+    <h1 class="sr-only">Checks</h1>
+    <input id="q" type="text" placeholder="Suchen…" aria-label="Checks filtern" style="max-width:220px">
+    <button type="button" onclick="document.getElementById('csv').click()">CSV importieren</button>
+    <input id="csv" type="file" accept=".csv,text/csv" hidden aria-label="CSV-Datei">
+    <button type="button" class="primary" id="newBtn">+ Neuer Check</button>
+  </div>
+
+  <div id="editor" class="card" hidden>
+    <div class="pad">
+      <h2 id="editorTitle"></h2>
+      <form id="form">
+        <div class="grid" id="fields"></div>
+        <div class="bar" style="margin-top:1.2rem">
+          <button class="primary">Speichern</button>
+          <button type="button" id="cancelBtn">Abbrechen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th>Name</th><th>Ziel</th><th>Intervall</th><th>Abhängig von</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <details>
+    <summary>CSV-Format</summary>
+    <p>Erste Zeile = Feldnamen (<code>name;type;host;url;port;topic;condition;…</code>), Trenner <code>;</code> oder <code>,</code>.
+    Leere Zellen werden ignoriert, gleichnamige Checks ersetzt. <code>depends</code> und <code>tags</code>: mit Komma getrennt.</p>
+  </details>
+
+  </section>
+
+  <section id="sinks" hidden>
+  <div class="toolbar">
+    <h1 class="sr-only">Benachrichtigungen</h1>
+    <button type="button" class="primary" id="newSinkBtn">+ Neue Benachrichtigung</button>
+  </div>
+
+  <div id="sinkEditor" class="card" hidden>
+    <div class="pad">
+      <h2 id="sinkTitle"></h2>
+      <form id="sinkForm">
+        <div class="grid">
+          <label for="s_name">Name</label>
+          <input id="s_name" type="text" required placeholder="z. B. Teams Technik">
+          <label for="s_url">Webhook-URL</label>
+          <input id="s_url" type="text" required placeholder="https://…">
+          <label for="s_format">Format</label>
+          <select id="s_format">
+            <option value="teams">Microsoft Teams (Workflows)</option>
+            <option value="json">JSON – Status-Objekt (ntfy, Node-RED …)</option>
+          </select>
+          <label for="s_on">Senden bei</label>
+          <select id="s_on">
+            <option value="change">Zustandswechsel (FAIL und wieder OK)</option>
+            <option value="every">jedem Check (Logger)</option>
+          </select>
+          <label for="s_disabled">Deaktiviert</label>
+          <input id="s_disabled" type="checkbox">
+        </div>
+        <div class="bar" style="margin-top:1.2rem">
+          <button class="primary">Speichern</button>
+          <button type="button" id="testSinkBtn">Test senden</button>
+          <button type="button" id="cancelSinkBtn">Abbrechen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th>Name</th><th>Format</th><th>Ziel</th><th>Senden bei</th><th></th></tr></thead>
+      <tbody id="sinkRows"></tbody>
+    </table>
+  </div>
+  </section>
+</div>
+</main>
+
+<script>
+// Feld: [key, art, beschriftung, platzhalter]; art: text|num|bool|dur|list
+const COMMON = [
+  ['name', 'text', 'Name', ''],
+  ['interval', 'dur', 'Intervall', 'Standard aus yasm.toml, z. B. 60s'],
+  ['timeout', 'dur', 'Timeout', 'z. B. 10s'],
+  ['fail_after', 'num', 'FAIL nach n Fehlern', '1'],
+  ['depends', 'list', 'Abhängig von', 'Namen, kommagetrennt'],
+  ['tags', 'list', 'Tags', 'z. B. vpn, kunde-a'],
+  ['disabled', 'bool', 'Deaktiviert', ''],
+];
+const TYPES = {
+  ping: [['host', 'text', 'Host', '192.168.1.1']],
+  http: [['url', 'text', 'URL', 'https://…'], ['status', 'nums', 'Erwarteter Status', '200 oder 200, 401'],
+         ['contains', 'text', 'Body enthält', 'optional'], ['insecure', 'bool', 'Zertifikat nicht prüfen', '']],
+  tcp: [['host', 'text', 'Host', 'mqtt.example.com'], ['port', 'num', 'Port', '8883']],
+  cert: [['host', 'text', 'Host', 'example.com'], ['port', 'num', 'Port', '443'],
+         ['warn_days', 'num', 'Warnen ab Tagen', '14']],
+  mqtt: [['host', 'text', 'Broker', '192.168.1.10'], ['port', 'num', 'Port', '1883'], ['tls', 'bool', 'TLS (mqtts)', ''],
+         ['username', 'text', 'Benutzer', 'optional'], ['password', 'text', 'Passwort', 'optional'],
+         ['topic', 'text', 'Topic', 'leer = nur Verbindung prüfen; + und # erlaubt'],
+         ['field', 'text', 'JSON-Feld', 'optional, z. B. temp oder a.b'],
+         ['condition', 'text', 'Bedingung', 'z. B. > 20, <= 5, = ON'],
+         ['max_age', 'dur', 'Max. Alter', 'z. B. 5m']],
+  systemd: [['unit', 'text', 'Unit', 'nginx.service, backup.timer …']],
+  ssh: [['target', 'text', 'Ziel', 'user@host oder Alias aus ~/.ssh/config'], ['port', 'num', 'Port', '22'],
+        ['command', 'text', 'Befehl', 'systemctl is-active nginx']],
+  script: [['command', 'text', 'Befehl (sh -c)', '/opt/checks/backup.sh']],
+};
+const fieldsOf = type => [COMMON[0], ...(TYPES[type] || []), ...COMMON.slice(1)];
+const findField = (type, key) => fieldsOf(type).find(f => f[0] === key);
+
+let token = localStorage.getItem('yasm_token') || '';
+let monitors = [];
+let editing = null; // Name des bearbeiteten Checks, null = neu
+
+const $ = id => document.getElementById(id);
+function show(text, ok) { const m = $('msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; if (ok) setTimeout(() => m.className = '', 3000); }
+
+async function api(method, path, body) {
+  const r = await fetch('api/' + path, {
+    method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+  if (!r.ok) throw new Error(await r.text());
+  return r.status === 204 ? null : r.json();
+}
+
+const YES = ['1', 'true', 'ja', 'yes', 'x', 'on', 'wahr'];
+
+// String aus Formular/CSV -> JSON-Wert; undefined = weglassen
+function toValue(kind, s) {
+  s = (s ?? '').trim();
+  if (s === '') return undefined;
+  if (kind === 'num') { const n = Number(s); if (!Number.isFinite(n)) throw new Error(`"${s}" ist keine Zahl`); return n; }
+  if (kind === 'bool') return YES.includes(s.toLowerCase());
+  if (kind === 'nums') {
+    const n = s.split(',').map(x => Number(x.trim()));
+    if (n.some(x => !Number.isInteger(x))) throw new Error(`"${s}" sind keine Zahlen`);
+    return n.length === 1 ? n[0] : n;
+  }
+  if (kind === 'list') return s.split(',').map(x => x.trim()).filter(Boolean);
+  return s;
+}
+const fromValue = (kind, v) => v === undefined ? '' : Array.isArray(v) ? v.join(', ') : String(v);
+
+// Kurzbeschreibung des Ziels für die Tabelle
+function target(m) {
+  if (m.type === 'mqtt') return `${m.host}:${m.port || 1883}${m.topic ? ' · ' + m.topic : ''}${m.condition ? ' ' + m.condition : ''}`;
+  if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${m.command}`;
+  const t = m.url || m.host || m.unit || m.command || '';
+  return m.port ? `${t}:${m.port}` : t;
+}
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const button = (text, cls, onclick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onclick; return b; };
+
+function render() {
+  const q = $('q').value.trim().toLowerCase();
+  const shown = monitors.filter(m => !q || `${m.name} ${m.type} ${target(m)} ${(m.depends || []).join(' ')} ${(m.tags || []).join(' ')}`.toLowerCase().includes(q));
+  $('count').textContent = q ? `${shown.length} von ${monitors.length}` : `(${monitors.length})`;
+  $('rows').replaceChildren(...shown.map(m => {
+    const tr = el('tr');
+    if (m.disabled) tr.style.opacity = .55;
+    const name = el('td');
+    name.append(el('strong', '', m.name), ' ', el('span', 'tag', m.type));
+    if (m.disabled) name.append(' ', el('span', 'tag', 'deaktiviert'));
+    for (const t of m.tags || []) name.append(' ', el('span', 'chip', t));
+    const actions = el('td', 'actions');
+    actions.append(button('Bearbeiten', 'ghost', () => openEditor(m)), ' ', button('Löschen', 'danger ghost', () => del(m.name)));
+    tr.append(name, el('td', 'target', target(m)), el('td', 'muted', m.interval || 'Standard'),
+              el('td', 'muted', (m.depends || []).join(', ') || '–'), actions);
+    return tr;
+  }));
+  if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="5" class="empty">Noch keine Checks – „+ Neuer Check“ oder CSV importieren.</td></tr>';
+}
+
+function openEditor(m) {
+  editing = m ? m.name : null;
+  $('editorTitle').textContent = m ? `„${m.name}“ bearbeiten` : 'Neuer Check';
+  $('editor').hidden = false;
+  buildFields(m ? m.type : 'ping', m || {});
+  $('editor').scrollIntoView({ behavior: 'smooth' });
+}
+
+function buildFields(type, values) {
+  const g = $('fields'); g.replaceChildren();
+  const typeSel = document.createElement('select'); typeSel.id = 'f_type';
+  for (const t of Object.keys(TYPES)) typeSel.add(new Option(t, t, false, t === type));
+  typeSel.onchange = () => buildFields(typeSel.value, collect(true));
+  const tl = document.createElement('label'); tl.textContent = 'Typ'; tl.htmlFor = 'f_type';
+  g.append(tl, typeSel);
+  for (const [key, kind, label, ph] of fieldsOf(type)) {
+    if (key === COMMON[1][0]) { const sep = document.createElement('div'); sep.className = 'sep'; g.append(sep); }
+    const l = document.createElement('label'); l.textContent = label; l.htmlFor = 'f_' + key;
+    if (kind === 'list') { g.append(l, chipInput(key, values[key], SUGGEST[key], ph)); continue; }
+    const i = document.createElement('input'); i.id = 'f_' + key; i.dataset.key = key; i.dataset.kind = kind;
+    if (kind === 'bool') { i.type = 'checkbox'; i.checked = !!values[key]; }
+    else { i.type = 'text'; i.placeholder = ph; i.value = fromValue(kind, values[key]); }
+    if (key === 'name') i.required = true;
+    g.append(l, i);
+  }
+}
+
+// Vorschläge für die Chip-Felder
+const SUGGEST = {
+  depends: () => monitors.map(m => m.name).filter(n => n !== editing && n !== $('f_name')?.value.trim()),
+  tags: () => [...new Set(monitors.flatMap(m => m.tags || []))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })),
+};
+
+// Listenfeld als Chips: Enter/Komma fügt hinzu, × oder Backspace (im leeren Feld) entfernt.
+// Vorschläge über ein natives <datalist> mit Einzelwerten. Die Werte liegen in box.values.
+function chipInput(key, initial, candidates, placeholder) {
+  const box = el('div', 'chipbox');
+  box.values = [...(initial || [])];
+  const chips = el('span', 'chips');
+  const input = el('input');
+  Object.assign(input, { type: 'text', id: 'f_' + key, placeholder });
+  input.dataset.key = key;
+  input.dataset.kind = 'chips';
+  const list = el('datalist');
+  list.id = 'dl_' + key;
+  input.setAttribute('list', list.id);
+
+  const draw = () => {
+    chips.replaceChildren(...box.values.map(v => {
+      const c = el('span', 'chip', v);
+      const x = button('×', 'x', () => { box.values = box.values.filter(y => y !== v); draw(); input.focus(); });
+      x.setAttribute('aria-label', `${v} entfernen`);
+      c.append(x);
+      return c;
+    }));
+    list.replaceChildren(...(candidates?.() || []).filter(c => !box.values.includes(c)).map(c => new Option(c)));
+  };
+  const add = text => {
+    for (const t of text.split(',').map(x => x.trim()).filter(Boolean)) if (!box.values.includes(t)) box.values.push(t);
+    input.value = '';
+    draw();
+  };
+  input.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); add(input.value); }
+    else if (e.key === 'Backspace' && !input.value && box.values.length) { box.values.pop(); draw(); }
+  });
+  // Auswahl aus der Vorschlagsliste kommt als input-Event ohne Tastendruck
+  input.addEventListener('input', e => {
+    if ((!e.inputType || e.inputType === 'insertReplacementText') && candidates?.().includes(input.value)) add(input.value);
+  });
+  input.addEventListener('focus', draw); // Vorschläge aktuell halten (z. B. nach Namensänderung)
+  box.onclick = e => { if (e.target === box || e.target === chips) input.focus(); };
+  box.append(chips, input, list);
+  draw();
+  return box;
+}
+
+// lenient: beim Typwechsel Werte mitnehmen, auch wenn ungültig
+function collect(lenient) {
+  const m = { type: $('f_type').value };
+  for (const i of $('fields').querySelectorAll('input')) {
+    const { key, kind } = i.dataset;
+    if (kind === 'chips') {
+      const vals = [...i.closest('.chipbox').values, ...toValue('list', i.value) || []];
+      if (vals.length) m[key] = [...new Set(vals)];
+      continue;
+    }
+    if (kind === 'bool') { if (i.checked) m[key] = true; continue; }
+    try { const v = toValue(kind, i.value); if (v !== undefined) m[key] = v; }
+    catch (e) { if (!lenient) throw new Error(`${key}: ${e.message}`); }
+  }
+  return m;
+}
+
+async function save(ev) {
+  ev.preventDefault();
+  try {
+    const m = collect(false);
+    if (editing === null) await api('POST', 'monitors', m);
+    else await api('PUT', 'monitors/' + encodeURIComponent(editing), m);
+    $('editor').hidden = true;
+    show(`„${m.name}“ gespeichert`, true);
+    await load();
+  } catch (e) { show(e.message); }
+}
+
+async function del(name) {
+  if (!confirm(`„${name}“ löschen?`)) return;
+  try { await api('DELETE', 'monitors/' + encodeURIComponent(name)); show(`„${name}“ gelöscht`, true); await load(); }
+  catch (e) { show(e.message); }
+}
+
+// RFC-4180-CSV mit ; oder , (Excel-DE nimmt ;)
+function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const first = text.split('\n')[0];
+  const delim = first.split(';').length >= first.split(',').length ? ';' : ',';
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(f); f = ''; }
+    else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; }
+    else if (c !== '\r') f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+
+function csvToMonitors(text) {
+  const [head, ...rows] = parseCSV(text);
+  if (!head) throw new Error('CSV ist leer');
+  const keys = head.map(h => h.trim().toLowerCase());
+  if (!keys.includes('name') || !keys.includes('type')) throw new Error('CSV braucht die Spalten name und type');
+  return rows.map((r, n) => {
+    const line = `Zeile ${n + 2}`;
+    const type = (r[keys.indexOf('type')] || '').trim();
+    if (!TYPES[type]) throw new Error(`${line}: unbekannter type "${type}"`);
+    const m = { type };
+    keys.forEach((k, i) => {
+      if (k === 'type' || !(r[i] || '').trim()) return;
+      const f = findField(type, k);
+      if (!f) throw new Error(`${line}: Spalte "${k}" gibt es bei type ${type} nicht`);
+      try { m[k] = toValue(f[1], r[i]); } catch (e) { throw new Error(`${line}, ${k}: ${e.message}`); }
+    });
+    return m;
+  });
+}
+
+async function importCSV() {
+  const file = $('csv').files[0]; $('csv').value = '';
+  if (!file) return;
+  try {
+    const list = csvToMonitors(await file.text());
+    await api('POST', 'monitors/import', list);
+    show(`${list.length} Checks importiert`, true);
+    await load();
+  } catch (e) { show('Import abgebrochen, nichts geändert:\n' + e.message); }
+}
+
+// ---------- Benachrichtigungen ----------
+
+let sinks = [];
+let editingSink = null; // Name der bearbeiteten Benachrichtigung, null = neu
+const FORMATS = { teams: 'Microsoft Teams', json: 'JSON' };
+
+function renderSinks() {
+  $('sinkCount').textContent = `(${sinks.length})`;
+  $('sinkRows').replaceChildren(...sinks.map(s => {
+    const tr = el('tr');
+    if (s.disabled) tr.style.opacity = .55;
+    const name = el('td');
+    name.append(el('strong', '', s.name));
+    if (s.disabled) name.append(' ', el('span', 'tag', 'deaktiviert'));
+    // nur der Host: Teams-URLs enthalten ein Geheimnis (sig=…)
+    const host = (() => { try { return new URL(s.url).host; } catch { return s.url; } })();
+    const actions = el('td', 'actions');
+    actions.append(button('Bearbeiten', 'ghost', () => openSink(s)), ' ', button('Löschen', 'danger ghost', () => delSink(s.name)));
+    tr.append(name, el('td', 'muted', FORMATS[s.format || 'json']), el('td', 'target', host),
+              el('td', 'muted', s.on === 'every' ? 'jedem Check' : 'Zustandswechsel'), actions);
+    return tr;
+  }));
+  if (!sinks.length) $('sinkRows').innerHTML = '<tr><td colspan="5" class="empty">Noch keine Benachrichtigung – z. B. einen Teams-Webhook anlegen.</td></tr>';
+}
+
+function openSink(s) {
+  editingSink = s ? s.name : null;
+  $('sinkTitle').textContent = s ? `„${s.name}“ bearbeiten` : 'Neue Benachrichtigung';
+  $('s_name').value = s?.name || '';
+  $('s_url').value = s?.url || '';
+  $('s_format').value = s?.format || 'teams';
+  $('s_on').value = s?.on || 'change';
+  $('s_disabled').checked = !!s?.disabled;
+  $('sinkEditor').hidden = false;
+  $('sinkEditor').scrollIntoView({ behavior: 'smooth' });
+}
+
+function sinkFromForm() {
+  const s = { name: $('s_name').value.trim(), type: 'webhook', url: $('s_url').value.trim(), format: $('s_format').value, on: $('s_on').value };
+  if ($('s_disabled').checked) s.disabled = true;
+  return s;
+}
+
+async function saveSink(ev) {
+  ev.preventDefault();
+  try {
+    const s = sinkFromForm();
+    if (editingSink === null) await api('POST', 'sinks', s);
+    else await api('PUT', 'sinks/' + encodeURIComponent(editingSink), s);
+    $('sinkEditor').hidden = true;
+    show(`„${s.name}“ gespeichert`, true);
+    await load();
+  } catch (e) { show(e.message); }
+}
+
+async function testSink() {
+  if (!$('sinkForm').reportValidity()) return;
+  try { await api('POST', 'sinks/test', sinkFromForm()); show('Testnachricht gesendet – kam sie an?', true); }
+  catch (e) { show('Test fehlgeschlagen: ' + e.message); }
+}
+
+async function delSink(name) {
+  if (!confirm(`Benachrichtigung „${name}“ löschen?`)) return;
+  try { await api('DELETE', 'sinks/' + encodeURIComponent(name)); show(`„${name}“ gelöscht`, true); await load(); }
+  catch (e) { show(e.message); }
+}
+
+async function load() {
+  sinks = await api('GET', 'sinks');
+  renderSinks();
+  monitors = await api('GET', 'monitors');
+  $('login').hidden = true; $('main').hidden = false; $('logoutBtn').hidden = false;
+  render();
+}
+
+function logout() { token = ''; localStorage.removeItem('yasm_token'); $('main').hidden = true; $('login').hidden = false; $('logoutBtn').hidden = true; }
+
+$('loginForm').onsubmit = async ev => {
+  ev.preventDefault();
+  token = $('token').value.trim();
+  try { await load(); localStorage.setItem('yasm_token', token); $('msg').className = ''; }
+  catch (e) { show(e.message); }
+};
+$('form').onsubmit = save;
+$('newBtn').onclick = () => openEditor(null);
+$('cancelBtn').onclick = () => $('editor').hidden = true;
+$('csv').onchange = importCSV;
+$('logoutBtn').onclick = logout;
+// Reiter: #checks (Standard) oder #sinks
+function showTab() {
+  const tab = location.hash === '#sinks' ? 'sinks' : 'checks';
+  for (const t of ['checks', 'sinks']) { $(t).hidden = t !== tab; $('tab-' + t).classList.toggle('on', t === tab); }
+}
+window.onhashchange = showTab;
+showTab();
+$('newSinkBtn').onclick = () => openSink(null);
+$('cancelSinkBtn').onclick = () => $('sinkEditor').hidden = true;
+$('sinkForm').onsubmit = saveSink;
+$('testSinkBtn').onclick = testSink;
+
+$('q').oninput = render;
+
+if (token) load().catch(e => { show(e.message); logout(); }); else logout();
+</script>
+</body>
+</html>

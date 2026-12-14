@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="yasm – Status der überwachten Dienste">
+<title>yasm</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  table.st tr.detail td { background: var(--bg); padding: .8rem 1rem 1rem; cursor: default; white-space: normal; }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; padding: .25rem .75rem; font-size: .8rem; background: transparent; color: var(--muted); }
+  .seg button.on { background: var(--accent); color: var(--accent-text); }
+  .chart { width: 100%; height: 200px; margin-top: .6rem; }
+  svg.tl rect.ok { fill: var(--ok); } svg.tl rect.fail { fill: var(--fail); } svg.tl rect { fill: var(--idle); }
+  svg.tl { width: 100%; height: 28px; display: block; margin: .9rem 0 .3rem; border-radius: 6px; background: var(--idle-bg); }
+  .axis { display: flex; justify-content: space-between; }
+  .changes { list-style: none; margin: .9rem 0 0; padding: 0; font-size: .88rem; }
+  .changes li { display: flex; gap: .8rem; align-items: baseline; padding: .3rem 0; border-top: 1px solid var(--line); }
+  .changes time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .up { font-weight: 600; }
+  /* kompakt wie simplemonitor: volle Breite, schmale Zeilen */
+  main { max-width: none; padding: 0; }
+  .top { padding: .45rem 1rem; gap: 1rem; }
+  .top input { width: 220px; padding: .3rem .6rem; font-size: .85rem; }
+  .sum { font-weight: 700; font-size: .95rem; white-space: nowrap; }
+  .sum.ok { color: var(--ok); } .sum.fail { color: var(--fail); } .sum.unknown { color: var(--muted); }
+  table.st { font-size: .82rem; background: var(--card); }
+  table.st th { position: sticky; top: 49px; background: var(--card); z-index: 2; padding: .35rem .6rem;
+                border-bottom: 1px solid var(--line); font-size: .7rem; }
+  table.st td { padding: .22rem .6rem; white-space: nowrap; }
+  table.st tbody tr.row:nth-child(even) { background: color-mix(in srgb, var(--idle-bg) 55%, transparent); }
+  table.st tr.row.fail { background: var(--fail-bg) !important; }
+  table.st tr.row:hover { background: var(--idle-bg); }
+  td.s { font-weight: 700; font-size: .72rem; letter-spacing: .03em; text-align: center; width: 4.5rem; }
+  td.s.ok { background: var(--ok-bg); color: var(--ok); } td.s.fail { background: var(--fail); color: #fff; }
+  td.s.skipped, td.s.unknown { background: var(--idle-bg); color: var(--muted); }
+  td.msg { max-width: none; width: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  td.k { color: var(--muted); font-family: ui-monospace, monospace; font-size: .75rem; }
+  tr.row.fail td.msg { color: var(--fail); }
+  .foot { padding: .5rem 1rem; }
+  /* Tag-Leiste wie bei Healthchecks: eckige Kästchen, Farbe = schlechtester Zustand */
+  .tags { display: flex; flex-wrap: wrap; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
+  .tags:empty { display: none; }
+  .tags button { padding: .12rem .45rem; font-size: .8rem; border-radius: 3px; line-height: 1.35;
+                 background: var(--idle-bg); border: 1px solid var(--line); color: var(--text); }
+  .tags button.warn { background: #f0ad4e; border-color: #f0ad4e; color: #1c1c1c; }
+  .tags button.fail { background: #d9534f; border-color: #d9534f; color: #fff; }
+  .tags button.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
+  .tags.filtering button:not(.on) { opacity: .45; }
+  td .chip { margin-left: .35rem; cursor: pointer; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">yasm</div>
+  <nav><a href="./" class="active">Status</a><a href="admin">Admin</a></nav>
+  <span id="summary" class="sum unknown">lade…</span>
+  <div class="spacer"></div>
+  <span id="count" class="muted"></span>
+  <input id="q" type="text" placeholder="Suchen…" aria-label="Checks filtern">
+  <span id="updated" class="muted"></span>
+  <button type="button" id="notifyBtn" class="ghost" hidden></button>
+</header>
+<main>
+  <nav class="tags" id="tags" aria-label="Nach Tag filtern"></nav>
+  <table class="st">
+    <thead><tr><th>Status</th><th>Monitor</th><th>Typ</th><th>seit</th><th>Fehler</th><th>24 h</th><th>Dauer</th><th>geprüft</th><th>Meldung</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="muted foot">Aktualisiert alle 10 s · Zeile anklicken für Verlauf</p>
+</main>
+<script>
+const RANGES = [['1 h', 1], ['24 h', 24], ['7 T', 168], ['30 T', 720], ['1 J', 8760]];
+let open = null, hours = 24;
+// gewählter Tag steht im URL-Hash (#tag=…), damit man gefilterte Ansichten als Lesezeichen speichern kann
+const tagOf = () => decodeURIComponent((location.hash.match(/^#tag=(.+)$/) || [])[1] || '');
+const setTag = t => { location.hash = t ? 'tag=' + encodeURIComponent(t) : ''; };
+window.onhashchange = () => load();
+let prev = null; // letzter Zustand je Monitor, für Benachrichtigungen
+
+// Browser-Benachrichtigung bei FAIL und Erholung – nur solange der Tab offen ist.
+// ponytail: kein Web-Push (Service Worker + VAPID); erst nötig, wenn Alarme auch bei geschlossenem Tab sollen
+const nb = document.getElementById('notifyBtn');
+function notifyUi() {
+  if (!('Notification' in window)) return;
+  nb.hidden = Notification.permission === 'granted';
+  nb.textContent = Notification.permission === 'denied' ? '🔕 Benachrichtigungen blockiert' : '🔔 Benachrichtigungen aktivieren';
+  nb.disabled = Notification.permission === 'denied';
+}
+nb.onclick = () => Notification.requestPermission().then(notifyUi);
+notifyUi();
+
+function notifyChanges(monitors) {
+  const now = Object.fromEntries(monitors.map(m => [m.name, m.state]));
+  if (prev && 'Notification' in window && Notification.permission === 'granted') {
+    for (const m of monitors) {
+      const was = prev[m.name];
+      if (was && was !== m.state && (m.state === 'fail' || (was === 'fail' && m.state === 'ok'))) {
+        new Notification(`yasm: ${m.name} ist ${m.state.toUpperCase()}`, { body: m.msg, tag: 'yasm-' + m.name });
+      }
+    }
+  }
+  prev = now;
+}
+
+const ago = t => {
+  if (!t) return '–';
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
+  if (s < 60) return s + ' s';
+  if (s < 3600) return Math.floor(s / 60) + ' min';
+  if (s < 86400) return Math.floor(s / 3600) + ' h';
+  return Math.floor(s / 86400) + ' d';
+};
+const fmt = t => new Date(t * 1000).toLocaleString();
+const pct = v => v === undefined ? '–' : v.toFixed(v >= 99.95 || v < 10 ? 1 : 2).replace(/\.0$/, '') + ' %';
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const td = (text, cls) => el('td', cls, text);
+
+// Aufrufe kommen von Timer, Suche, Klicks und Hash-Wechsel: nie parallel rendern,
+// sonst kann ein älterer Stand einen neueren überschreiben. Währenddessen kommende
+// Aufrufe werden zu einem Nachlauf zusammengefasst.
+let running = null, again = false;
+function load() {
+  if (running) { again = true; return running; }
+  running = render().finally(() => {
+    running = null;
+    if (again) { again = false; load(); }
+  });
+  return running;
+}
+
+const fmtMs = v => v == null ? '–' : (v < 10 ? v.toFixed(2) : Math.round(v)) + ' ms';
+
+async function render() {
+  try {
+    const { monitors, uptime_24h } = await (await fetch('api/status')).json();
+    notifyChanges(monitors);
+    const rows = [];
+    // Gestörte zuerst, sonst Reihenfolge aus dem Admin-Bereich
+    const rank = { fail: 0, unknown: 1, skipped: 2, ok: 3 };
+    const q = document.getElementById('q').value.trim().toLowerCase();
+    const tag = tagOf();
+    const shown = monitors.map((m, i) => [m, i]).sort((a, b) => rank[a[0].state] - rank[b[0].state] || a[1] - b[1]).map(x => x[0])
+      .filter(m => !tag || m.tags.includes(tag))
+      .filter(m => !q || `${m.name} ${m.kind} ${m.msg} ${m.state} ${m.tags.join(' ')}`.toLowerCase().includes(q));
+    document.getElementById('count').textContent = q || tag ? `${shown.length} von ${monitors.length}` : '';
+    renderTags(monitors, tag);
+    if (det) det.draw = null; // nur zeichnen, wenn der offene Check auch angezeigt wird
+    for (const m of shown) {
+      const tr = el('tr', 'row ' + m.state);
+      const msg = td(m.msg, 'msg'); msg.title = m.msg;
+      const name = td(m.name);
+      for (const t of m.tags) {
+        const c = el('span', 'chip', t);
+        c.onclick = ev => { ev.stopPropagation(); setTag(t); };
+        name.append(c);
+      }
+      tr.append(td(m.state.toUpperCase(), 's ' + m.state), name, td(m.kind, 'k'), td(ago(m.since), 'num'),
+                td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
+                td(m.last_check ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
+      tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
+      rows.push(tr);
+      if (open === m.name) rows.push(await detail(m));
+    }
+    if (!monitors.length) {
+      const tr = el('tr'); const c = td(); c.colSpan = 9; c.className = 'empty';
+      c.innerHTML = 'Noch keine Checks. <a href="admin">Im Admin-Bereich anlegen →</a>';
+      tr.append(c); rows.push(tr);
+    }
+    document.getElementById('rows').replaceChildren(...rows);
+    if (!open && det) { det.chart?.dispose(); det = null; }
+    if (det?.draw) await det.draw(); // ECharts braucht das Element im DOM
+    const fails = monitors.filter(m => m.state === 'fail').length;
+    const sum = document.getElementById('summary');
+    sum.className = 'sum ' + (!monitors.length ? 'unknown' : fails ? 'fail' : 'ok');
+    sum.textContent = !monitors.length ? 'Noch keine Checks'
+      : fails ? `✕ ${fails} von ${monitors.length} gestört` : `✓ Alle ${monitors.length} OK`;
+    document.title = (fails ? `(${fails}) ` : '') + 'yasm';
+    document.body.classList.toggle('has-fail', fails > 0);
+    document.body.classList.toggle('all-ok', monitors.length > 0 && !fails);
+    document.getElementById('updated').textContent = new Date().toLocaleTimeString();
+  } catch (e) {
+    const sum = document.getElementById('summary');
+    sum.className = 'sum fail';
+    sum.textContent = '! yasm nicht erreichbar';
+  }
+}
+
+// Tag-Leiste: Kästchen je Tag, rot = ein Check FAIL, orange = Fehlschläge in der Karenzzeit
+function renderTags(monitors, active) {
+  const stats = new Map();
+  for (const m of monitors) for (const t of m.tags) {
+    const s = stats.get(t) || { n: 0, fail: 0, warn: 0 };
+    s.n++;
+    if (m.state === 'fail') s.fail++; else if (m.failures > 0) s.warn++;
+    stats.set(t, s);
+  }
+  const bar = document.getElementById('tags');
+  bar.classList.toggle('filtering', !!active);
+  const natural = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' });
+  bar.replaceChildren(...[...stats.keys()].sort(natural).map(t => {
+    const s = stats.get(t);
+    const b = el('button', (s.fail ? 'fail' : s.warn ? 'warn' : '') + (t === active ? ' on' : ''), t);
+    b.type = 'button';
+    b.title = `${s.n} Checks` + (s.fail ? `, ${s.fail} gestört` : '') + (s.warn ? `, ${s.warn} mit Fehlschlägen` : '');
+    b.setAttribute('aria-pressed', t === active);
+    b.onclick = () => setTag(t === active ? '' : t);
+    return b;
+  }));
+}
+
+// ECharts (1 MB) erst laden, wenn ein Verlauf aufgeklappt wird
+let echartsReady = null;
+const loadEcharts = () => echartsReady ??= new Promise((ok, fail) => {
+  const sc = document.createElement('script'); sc.src = 'echarts.min.js'; sc.onload = ok; sc.onerror = fail; document.head.append(sc);
+});
+
+// Diagramm-Element bleibt über Aktualisierungen erhalten -> Zoom bleibt stehen
+let det = null; // { name, hours, div, chart, draw }
+window.addEventListener('resize', () => det?.chart?.resize());
+
+function drawChart(rows, from, to) {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  if (!det.chart) {
+    det.chart = echarts.init(det.div, dark ? 'dark' : null);
+    det.chart.setOption({
+      animation: false, backgroundColor: 'transparent',
+      grid: { left: 56, right: 16, top: 24, bottom: 28 },
+      tooltip: { trigger: 'axis', valueFormatter: fmtMs },
+      legend: { right: 0, top: 0, itemWidth: 12, textStyle: { fontSize: 11 } },
+      xAxis: { type: 'time' },
+      yAxis: { type: 'value', name: 'ms', nameTextStyle: { align: 'right' }, splitLine: { lineStyle: { opacity: .3 } } },
+      dataZoom: [{ type: 'inside' }],
+      series: [
+        // Lücken bei FAIL/übersprungen statt durchgezogener Linie
+        { name: 'Antwortzeit', type: 'line', showSymbol: false, sampling: 'lttb', connectNulls: false,
+          lineStyle: { width: 1.5 }, areaStyle: { opacity: .12 }, color: '#3b82f6' },
+        { name: 'FAIL', type: 'scatter', symbolSize: 7, color: '#ef4444',
+          tooltip: { valueFormatter: () => 'FAIL' } },
+      ],
+    });
+  }
+  det.chart.setOption({
+    xAxis: { min: from * 1000, max: to * 1000 },
+    series: [
+      { data: rows.map(r => [r.ts * 1000, r.state === 'ok' ? r.latency_ms : null]) },
+      { data: rows.filter(r => r.state === 'fail').map(r => [r.ts * 1000, 0]) },
+    ],
+  });
+}
+
+async function detail(m) {
+  const name = m.name;
+  const tr = el('tr', 'detail');
+  const cell = td(); cell.colSpan = 9; tr.append(cell);
+  const rows = await (await fetch(`api/history?monitor=${encodeURIComponent(name)}&hours=${hours}`)).json();
+  const to = Date.now() / 1000;
+  // Sind die Daten jünger als der Zeitraum, beginnt die Achse beim ersten Check statt leer zu sein
+  const first = rows.length ? rows[0].ts : to;
+  const from = Math.max(to - hours * 3600, Math.min(first, to - 60));
+  const clipped = from > to - hours * 3600;
+
+  const bar = el('div', 'bar');
+  const seg = el('div', 'seg');
+  for (const [label, h] of RANGES) {
+    const b = el('button', h === hours ? 'on' : '', label);
+    b.onclick = ev => { ev.stopPropagation(); hours = h; load(); };
+    seg.append(b);
+  }
+  let ok = 0, all = 0;
+  for (const r of rows) if (r.state === 'ok' || r.state === 'fail') { all += r.checks; if (r.state === 'ok') ok += r.checks; }
+  const up = el('span', 'muted');
+  if (all) up.append('Verfügbarkeit ', el('span', 'up', pct(100 * ok / all)), ` · ${all} ${all === 1 ? 'Check' : 'Checks'}`);
+  else up.textContent = 'Keine Daten im Zeitraum';
+  bar.append(seg, up);
+
+  // Zeitleiste: jedes Segment bis zum nächsten Eintrag
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'tl');
+  svg.setAttribute('viewBox', '0 0 1000 28'); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `Verlauf ${name}`);
+  rows.forEach((r, i) => {
+    const x0 = Math.max(r.ts, from), x1 = i + 1 < rows.length ? rows[i + 1].ts : to;
+    const rect = document.createElementNS(NS, 'rect');
+    rect.setAttribute('x', (x0 - from) / (to - from) * 1000);
+    rect.setAttribute('width', Math.max((x1 - x0) / (to - from) * 1000, 0.5));
+    rect.setAttribute('height', 28); rect.setAttribute('class', r.state);
+    const t = document.createElementNS(NS, 'title');
+    t.textContent = `${fmt(r.ts)} ${r.state.toUpperCase()}${r.checks > 1 ? ` (${r.checks} Checks)` : ''}: ${r.msg}`;
+    rect.append(t); svg.append(rect);
+  });
+  const axis = el('div', 'axis muted');
+  axis.append(el('span', '', (clipped && from === first ? 'erster Check ' : '') + fmt(from)), el('span', '', 'jetzt'));
+
+  const list = el('ul', 'changes');
+  // nur echte Wechsel (z. B. nicht OK -> Neustart -> OK)
+  const changes = rows.filter(r => r.changed).filter((r, i, a) => i === 0 || a[i - 1].state !== r.state).slice(-15).reverse();
+  for (const r of changes) {
+    const li = el('li');
+    li.append(el('time', '', fmt(r.ts)), el('span', 'pill ' + r.state, r.state.toUpperCase()), el('span', '', r.msg));
+    list.append(li);
+  }
+  if (!changes.length) list.append(el('li', 'muted', 'Keine Zustandswechsel im Zeitraum'));
+  cell.append(bar, svg, axis);
+  if (['ping', 'http', 'tcp'].includes(m.kind)) {
+    if (!det || det.name !== name || det.hours !== hours) {
+      det?.chart?.dispose();
+      det = { name, hours, div: el('div', 'chart'), chart: null };
+    }
+    det.draw = async () => { await loadEcharts(); drawChart(rows, from, to); };
+    cell.append(det.div);
+  } else if (det) { det.chart?.dispose(); det = null; }
+  cell.append(list);
+  return tr;
+}
+
+document.getElementById('q').oninput = load;
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>

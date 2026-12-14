@@ -1,0 +1,92 @@
+:root {
+  --bg: #f5f6f8; --card: #fff; --text: #1c2330; --muted: #6b7280; --line: #e6e8ec;
+  --accent: #2563eb; --accent-text: #fff;
+  --ok: #16a34a; --ok-bg: #dcfce7; --fail: #dc2626; --fail-bg: #fee2e2; --idle: #9ca3af; --idle-bg: #f1f2f4;
+  --radius: 12px; --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1218; --card: #181c24; --text: #e6e8ec; --muted: #9aa3b2; --line: #262b36;
+    --accent: #3b82f6; --ok: #22c55e; --ok-bg: #12301f; --fail: #f87171; --fail-bg: #3a1618;
+    --idle: #6b7280; --idle-bg: #20242d; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: inherit; }
+
+/* Kopfleiste */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 1.5rem;
+       padding: .8rem 2rem; background: var(--card); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 800; font-size: 1.15rem; letter-spacing: -.02em; display: flex; align-items: center; gap: .5rem; }
+.brand::before { content: ""; width: .7rem; height: .7rem; border-radius: 50%; background: var(--accent);
+                 box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); }
+/* Status-Seite: Punkt im Logo zeigt Gesamtzustand */
+.all-ok .brand::before { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-bg); }
+.has-fail .brand::before { background: var(--fail); box-shadow: 0 0 0 4px var(--fail-bg); animation: pulse 1.6s infinite; }
+.top nav { display: flex; gap: .3rem; }
+.top nav a { text-decoration: none; color: var(--muted); padding: .35rem .8rem; border-radius: 8px; font-weight: 500; }
+.top nav a:hover { background: var(--idle-bg); color: var(--text); }
+.top nav a.active { background: var(--idle-bg); color: var(--text); }
+.top .spacer { flex: 1; }
+
+main { max-width: 1200px; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 1.2rem; }
+.card > .pad { padding: 1.2rem 1.4rem; }
+h2 { font-size: 1.05rem; margin: 0 0 1rem; }
+.muted { color: var(--muted); font-size: .85rem; }
+
+/* Buttons & Formulare */
+button, .btn { font: inherit; font-size: .9rem; font-weight: 500; padding: .45rem .95rem; border-radius: 8px; cursor: pointer;
+               border: 1px solid var(--line); background: var(--card); color: var(--text); transition: background .15s, border-color .15s; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.primary:hover { filter: brightness(1.08); }
+button.danger { color: var(--fail); }
+button.danger:hover { background: var(--fail-bg); border-color: var(--fail); }
+button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+button.ghost:hover { background: var(--idle-bg); color: var(--text); }
+button.ghost.danger { color: var(--fail); }
+button.ghost.danger:hover { background: var(--fail-bg); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=password], select {
+  font: inherit; width: 100%; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--text); transition: border-color .15s, box-shadow .15s; }
+input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+input[type=checkbox] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.bar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+
+/* Tabellen */
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .7rem 1rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.row { cursor: pointer; transition: background .1s; }
+tr.row:hover { background: var(--idle-bg); }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.msg { color: var(--muted); max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { text-align: center; color: var(--muted); padding: 2.5rem 1rem; }
+
+/* Status-Badges */
+.pill { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .6rem; border-radius: 999px;
+        font-size: .75rem; font-weight: 700; letter-spacing: .03em; background: var(--idle-bg); color: var(--idle); }
+.pill::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.fail { background: var(--fail-bg); color: var(--fail); }
+.pill.fail::before { animation: pulse 1.6s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.tag { font-size: .75rem; padding: .1rem .5rem; border-radius: 6px; background: var(--idle-bg); color: var(--muted); font-family: ui-monospace, monospace; }
+
+/* Meldungen */
+.banner { display: flex; align-items: center; gap: .8rem; padding: 1rem 1.4rem; font-weight: 600; font-size: 1.05rem; }
+.banner.ok { color: var(--ok); } .banner.fail { color: var(--fail); } .banner.unknown { color: var(--muted); }
+.banner .big { font-size: 1.6rem; line-height: 1; }
+#msg { display: none; padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; white-space: pre-wrap; font-weight: 500; }
+#msg.err { display: block; background: var(--fail-bg); color: var(--fail); }
+#msg.ok { display: block; background: var(--ok-bg); color: var(--ok); }
+code { font-family: ui-monospace, monospace; font-size: .85em; background: var(--idle-bg); padding: .05rem .3rem; border-radius: 4px; }
+
+/* Tags */
+.chip { display: inline-block; font-size: .7rem; padding: 0 .45rem; border-radius: 999px; line-height: 1.5;
+        background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }

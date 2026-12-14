@@ -1,0 +1,505 @@
+mod db;
+mod monitors;
+mod sinks;
+mod web;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::task::JoinHandle;
+
+// ---------- Grund-Config (yasm.toml) ----------
+
+#[derive(Deserialize)]
+struct Config {
+    #[serde(default = "default_db")]
+    db: String,
+    #[serde(default)]
+    web: WebCfg,
+    #[serde(default)]
+    defaults: Defaults,
+}
+
+fn default_db() -> String {
+    "yasm.db".into()
+}
+
+#[derive(Deserialize)]
+pub struct WebCfg {
+    #[serde(default = "default_listen")]
+    pub listen: String,
+    /// Ohne Token ist der Admin-Bereich gesperrt.
+    pub admin_token: Option<String>,
+    /// zusätzlich HTTPS, z. B. "0.0.0.0:8443"
+    pub https_listen: Option<String>,
+    /// eigenes Zertifikat (PEM); ohne: selbstsigniertes wird erzeugt und neben der DB gespeichert
+    pub tls_cert: Option<String>,
+    pub tls_key: Option<String>,
+}
+fn default_listen() -> String {
+    "0.0.0.0:8080".into()
+}
+impl Default for WebCfg {
+    fn default() -> Self {
+        Self { listen: default_listen(), admin_token: None, https_listen: None, tls_cert: None, tls_key: None }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(default)]
+struct Defaults {
+    #[serde(with = "humantime_serde")]
+    interval: Duration,
+    #[serde(with = "humantime_serde")]
+    timeout: Duration,
+    fail_after: u32,
+}
+impl Default for Defaults {
+    fn default() -> Self {
+        Self { interval: Duration::from_secs(60), timeout: Duration::from_secs(10), fail_after: 1 }
+    }
+}
+
+// ---------- Monitore (in der DB, gepflegt über /admin) ----------
+
+#[derive(Deserialize)]
+pub struct MonitorCfg {
+    name: String,
+    #[serde(default, with = "humantime_serde")]
+    interval: Option<Duration>,
+    #[serde(default, with = "humantime_serde")]
+    timeout: Option<Duration>,
+    fail_after: Option<u32>,
+    /// Ist einer dieser Monitore FAIL/SKIPPED, wird dieser übersprungen statt geprüft.
+    #[serde(default)]
+    depends: Vec<String>,
+    /// frei wählbare Schlagworte zum Filtern
+    #[serde(default)]
+    tags: Vec<String>,
+    /// bleibt gespeichert, wird aber nicht geprüft
+    #[serde(default)]
+    disabled: bool,
+    #[serde(flatten)]
+    check: monitors::Monitor,
+}
+
+/// Prüft die komplette Monitor-Liste: Felder, eindeutige Namen, Abhängigkeiten ohne Zyklen.
+pub fn parse_monitors(list: &[Value]) -> Result<Vec<MonitorCfg>, String> {
+    let mut out = Vec::new();
+    for v in list {
+        let label = v.get("name").and_then(Value::as_str).unwrap_or("?").to_string();
+        let mut m: MonitorCfg = serde_json::from_value(v.clone()).map_err(|e| format!("'{label}': {e}"))?;
+        m.tags = m.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        if m.name.trim().is_empty() {
+            return Err("Name fehlt".into());
+        }
+        m.check.validate().map_err(|e| format!("'{label}': {e}"))?;
+        out.push(m);
+    }
+    let names: HashSet<&str> = out.iter().map(|m| m.name.as_str()).collect();
+    if names.len() != out.len() {
+        return Err("Monitor-Namen müssen eindeutig sein".into());
+    }
+    for m in &out {
+        if let Some(d) = m.depends.iter().find(|d| !names.contains(d.as_str())) {
+            return Err(format!("'{}': Abhängigkeit '{d}' existiert nicht", m.name));
+        }
+    }
+    // ponytail: O(n²) Zyklensuche, reicht für hunderte Monitore
+    let mut done: HashSet<&str> = HashSet::new();
+    loop {
+        let before = done.len();
+        for m in &out {
+            if m.depends.iter().all(|d| done.contains(d.as_str())) {
+                done.insert(&m.name);
+            }
+        }
+        if done.len() == out.len() {
+            return Ok(out);
+        }
+        if done.len() == before {
+            let cyc: Vec<_> = out.iter().filter(|m| !done.contains(m.name.as_str())).map(|m| m.name.as_str()).collect();
+            return Err(format!("Zyklische Abhängigkeit: {}", cyc.join(", ")));
+        }
+    }
+}
+
+pub fn parse_sinks(list: &[Value]) -> Result<Vec<sinks::Sink>, String> {
+    let mut out: Vec<sinks::Sink> = Vec::new();
+    for v in list {
+        let label = v.get("name").and_then(Value::as_str).unwrap_or("?");
+        let s: sinks::Sink = serde_json::from_value(v.clone()).map_err(|e| format!("'{label}': {e}"))?;
+        if s.name.trim().is_empty() {
+            return Err("Name fehlt".into());
+        }
+        if out.iter().any(|o| o.name == s.name) {
+            return Err(format!("'{}' existiert doppelt", s.name));
+        }
+        s.validate()?;
+        out.push(s);
+    }
+    Ok(out)
+}
+
+// ---------- Zustand ----------
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Unknown,
+    Ok,
+    Fail,
+    Skipped,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Unknown => "unknown",
+            State::Ok => "ok",
+            State::Fail => "fail",
+            State::Skipped => "skipped",
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct Status {
+    pub name: String,
+    pub kind: &'static str,
+    pub state: State,
+    pub msg: String,
+    pub last_check: u64,
+    pub since: u64,
+    pub failures: u32,
+    pub latency_ms: f64,
+    pub tags: Vec<String>,
+}
+
+enum Outcome {
+    Ok(String),
+    Fail(String),
+    Skipped(String),
+}
+
+/// Wendet ein Prüfergebnis an. true = alarmwürdiger Wechsel (-> FAIL oder FAIL -> OK).
+fn apply(st: &mut Status, outcome: Outcome, fail_after: u32, now: u64) -> bool {
+    let old = st.state;
+    let new = match outcome {
+        Outcome::Ok(m) => {
+            st.failures = 0;
+            st.msg = m;
+            State::Ok
+        }
+        Outcome::Skipped(m) => {
+            st.failures = 0;
+            st.msg = m;
+            State::Skipped
+        }
+        Outcome::Fail(m) => {
+            st.failures += 1;
+            st.msg = m;
+            // Karenz: bis fail_after erreicht ist, bleibt der alte Zustand
+            if st.failures >= fail_after { State::Fail } else { old }
+        }
+    };
+    st.last_check = now;
+    if new != old {
+        st.state = new;
+        st.since = now;
+    }
+    new != old && (new == State::Fail || (old == State::Fail && new == State::Ok))
+}
+
+type Shared = Arc<RwLock<Vec<Status>>>;
+
+/// Eine Generation laufender Checks: ihr Zustand und ihre Tasks.
+#[derive(Default)]
+struct Live {
+    status: Shared,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+pub fn http() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(10)).build().unwrap())
+}
+
+// ---------- App + Scheduler ----------
+
+pub struct App {
+    pub db: db::Db,
+    pub token: Option<String>,
+    /// Benachrichtigungen; wird beim Speichern im Admin-Bereich komplett ersetzt
+    sinks: RwLock<Arc<Vec<sinks::Sink>>>,
+    defaults: Defaults,
+    /// laufende Generation; jeder Reload ersetzt sie komplett
+    live: RwLock<Live>,
+    /// serialisiert Lesen-Ändern-Schreiben der Monitor-Liste
+    pub edit: Mutex<()>,
+    /// 24-h-Verfügbarkeit, ~100 ms bei 120 Checks -> höchstens einmal pro Minute rechnen
+    pub uptime_cache: Mutex<Option<(Instant, std::collections::HashMap<String, f64>)>>,
+}
+
+impl App {
+    pub fn status(&self) -> Vec<Status> {
+        self.live.read().unwrap().status.read().unwrap().clone()
+    }
+
+    /// Validiert, speichert und startet die Monitore neu. Bei Fehler bleibt alles beim Alten.
+    pub fn set_monitors(self: &Arc<Self>, list: Vec<Value>) -> Result<(), String> {
+        let cfgs = parse_monitors(&list)?;
+        self.db.save_list(db::List::Monitors, &list)?;
+        self.start(cfgs);
+        Ok(())
+    }
+
+    /// Validiert, speichert und aktiviert die Benachrichtigungen.
+    pub fn set_sinks(&self, list: Vec<Value>) -> Result<(), String> {
+        let sinks = parse_sinks(&list)?;
+        self.db.save_list(db::List::Sinks, &list)?;
+        *self.sinks.write().unwrap() = Arc::new(sinks);
+        Ok(())
+    }
+
+    fn start(self: &Arc<Self>, cfgs: Vec<MonitorCfg>) {
+        // Abhängigkeit auf einen deaktivierten Check zählt als "nicht down"
+        let cfgs: Vec<_> = cfgs.into_iter().filter(|m| !m.disabled).collect();
+        let old = self.status();
+        let t = now();
+        // Zustand gleichnamiger Monitore übernehmen -> kein Fehlalarm durch Reload
+        let status: Vec<Status> = cfgs
+            .iter()
+            .map(|m| match old.iter().find(|o| o.name == m.name) {
+                Some(o) => Status { kind: m.check.kind(), tags: m.tags.clone(), ..o.clone() },
+                None => Status {
+                    name: m.name.clone(),
+                    kind: m.check.kind(),
+                    state: State::Unknown,
+                    msg: String::new(),
+                    last_check: 0,
+                    since: t,
+                    failures: 0,
+                    latency_ms: 0.0,
+                    tags: m.tags.clone(),
+                },
+            })
+            .collect();
+        // Neue Generation bekommt eigenen Vec: abgebrochene alte Tasks können nichts Falsches überschreiben
+        let shared: Shared = Arc::new(RwLock::new(status));
+        // Start über max. 10 s verteilen statt alle Checks in derselben Sekunde
+        let n = cfgs.len().max(1) as u32;
+        let tasks = cfgs
+            .into_iter()
+            .enumerate()
+            .map(|(i, m)| tokio::spawn(run(i, m, Duration::from_secs(10) * i as u32 / n, shared.clone(), self.clone())))
+            .collect();
+        let mut live = self.live.write().unwrap();
+        for t in live.tasks.drain(..) {
+            t.abort();
+        }
+        *live = Live { status: shared, tasks };
+    }
+}
+
+/// Erste Abhängigkeit, die gerade down ist. Down heißt: ihr letzter Check schlug fehl – auch noch
+/// in der Karenzzeit –, sonst sammeln die abhängigen Checks eigene Fehlschläge und alarmieren vor ihr.
+/// Unbekannte Namen (z. B. deaktivierte Checks) zählen nicht als down.
+fn down_dependency(depends: &[String], all: &[Status]) -> Option<String> {
+    depends
+        .iter()
+        .find(|dep| {
+            all.iter().any(|x| &x.name == *dep && (x.failures > 0 || matches!(x.state, State::Fail | State::Skipped)))
+        })
+        .cloned()
+}
+
+async fn run(idx: usize, m: MonitorCfg, delay: Duration, state: Shared, app: Arc<App>) {
+    let d = &app.defaults;
+    let timeout = m.timeout.unwrap_or(d.timeout);
+    let fail_after = m.fail_after.unwrap_or(d.fail_after).max(1);
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + delay, m.interval.unwrap_or(d.interval));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let down_dep = down_dependency(&m.depends, &state.read().unwrap());
+        let t0 = Instant::now();
+        let (outcome, measured_ms) = match down_dep {
+            Some(dep) => (Outcome::Skipped(format!("übersprungen: '{dep}' ist down")), None),
+            None => match tokio::time::timeout(timeout, m.check.check(timeout)).await {
+                Ok(Ok((msg, ms))) => (Outcome::Ok(msg), ms),
+                Ok(Err(msg)) => (Outcome::Fail(msg), None),
+                Err(_) => (Outcome::Fail(format!("Timeout nach {timeout:?}")), None),
+            },
+        };
+        let (snap, changed, alert) = {
+            let mut s = state.write().unwrap();
+            let st = &mut s[idx];
+            let before = st.state;
+            let alert = apply(st, outcome, fail_after, now());
+            let ms = measured_ms.unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0);
+            st.latency_ms = (ms * 1000.0).round() / 1000.0;
+            (st.clone(), st.state != before, alert)
+        };
+        if let Err(e) = app.db.record(&snap, changed) {
+            eprintln!("db ({}): {e}", snap.name);
+        }
+        // ponytail: Sinks seriell im Monitor-Task; ein langsamer Webhook verzögert nur diesen Monitor
+        let sinks = app.sinks.read().unwrap().clone();
+        for sink in sinks.iter() {
+            sink.send(&snap, alert).await;
+        }
+    }
+}
+
+// ---------- Start ----------
+
+pub fn die(msg: String) -> ! {
+    eprintln!("{msg}");
+    std::process::exit(1)
+}
+
+#[tokio::main]
+async fn main() {
+    let path = std::env::args().nth(1).unwrap_or_else(|| "yasm.toml".into());
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let cfg: Config = toml::from_str(&text).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let db = db::Db::open(&cfg.db).unwrap_or_else(|e| die(format!("{}: {e}", cfg.db)));
+    if cfg.web.admin_token.is_none() {
+        eprintln!("Hinweis: kein [web] admin_token gesetzt – Admin-Bereich gesperrt");
+    }
+    let app = Arc::new(App {
+        db,
+        token: cfg.web.admin_token.clone().filter(|t| !t.is_empty()),
+        sinks: RwLock::default(),
+        defaults: cfg.defaults,
+        live: RwLock::default(),
+        edit: Mutex::new(()),
+        uptime_cache: Mutex::new(None),
+    });
+    let list = app.db.load_list(db::List::Monitors).unwrap_or_else(|e| die(format!("db: {e}")));
+    match parse_monitors(&list) {
+        Ok(cfgs) => app.start(cfgs),
+        Err(e) => eprintln!("Monitore in der DB ungültig, starte ohne: {e}"),
+    }
+    let list = app.db.load_list(db::List::Sinks).unwrap_or_else(|e| die(format!("db: {e}")));
+    match parse_sinks(&list) {
+        Ok(s) => *app.sinks.write().unwrap() = Arc::new(s),
+        Err(e) => eprintln!("Benachrichtigungen in der DB ungültig, starte ohne: {e}"),
+    }
+
+    // Historie ausdünnen: beim Start voll, danach stündlich nur das neue Fenster
+    let a = app.clone();
+    tokio::spawn(async move {
+        let mut t = tokio::time::interval(Duration::from_secs(3600));
+        let mut full = true;
+        loop {
+            t.tick().await;
+            let db = a.clone();
+            // eigener Thread: blockiert keinen Runtime-Worker (Web bleibt bedienbar)
+            let res = tokio::task::spawn_blocking(move || db.db.compact(now() as i64, full)).await;
+            if let Ok(Err(e)) = res {
+                eprintln!("db compact: {e}");
+            }
+            full = false;
+        }
+    });
+
+    web::serve(app, &cfg.web, &cfg.db).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn transitions() {
+        let mut s = Status {
+            name: "x".into(),
+            kind: "ping",
+            state: State::Unknown,
+            msg: String::new(),
+            last_check: 0,
+            since: 0,
+            failures: 0,
+            latency_ms: 0.0,
+            tags: vec![],
+        };
+        assert!(!apply(&mut s, Outcome::Ok("".into()), 2, 1)); // Start OK: kein Alarm
+        assert!(!apply(&mut s, Outcome::Fail("".into()), 2, 2)); // Karenz
+        assert_eq!(s.state, State::Ok);
+        assert!(apply(&mut s, Outcome::Fail("".into()), 2, 3)); // jetzt FAIL
+        assert_eq!((s.state, s.since), (State::Fail, 3));
+        assert!(!apply(&mut s, Outcome::Fail("".into()), 2, 4)); // bleibt FAIL, kein neuer Alarm
+        assert!(apply(&mut s, Outcome::Ok("".into()), 2, 5)); // Recovery
+        assert!(!apply(&mut s, Outcome::Skipped("".into()), 2, 6)); // Skip alarmiert nicht
+        assert!(apply(&mut s, Outcome::Fail("".into()), 1, 7)); // Skipped -> FAIL alarmiert
+        assert!(!apply(&mut s, Outcome::Skipped("".into()), 1, 8)); // FAIL -> Skipped still
+        assert!(!apply(&mut s, Outcome::Ok("".into()), 1, 9)); // Skipped -> OK still
+    }
+
+    #[test]
+    fn dependencies() {
+        let st = |name: &str, state, failures| Status {
+            name: name.into(),
+            kind: "ping",
+            state,
+            msg: String::new(),
+            last_check: 0,
+            since: 0,
+            failures,
+            latency_ms: 0.0,
+            tags: vec![],
+        };
+        let all = [
+            st("ok", State::Ok, 0),
+            st("grace", State::Ok, 2),
+            st("fail", State::Fail, 5),
+            st("skip", State::Skipped, 0),
+        ];
+        let deps = |d: &[&str]| d.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(down_dependency(&deps(&["ok"]), &all), None);
+        assert_eq!(down_dependency(&deps(&["ok", "grace"]), &all), Some("grace".into())); // schon in der Karenzzeit
+        assert_eq!(down_dependency(&deps(&["fail"]), &all), Some("fail".into()));
+        assert_eq!(down_dependency(&deps(&["skip"]), &all), Some("skip".into())); // transitiv
+        assert_eq!(down_dependency(&deps(&["deaktiviert"]), &all), None);
+    }
+
+    #[test]
+    fn monitor_validation() {
+        let p = |n: &str, d: &[&str]| json!({"name": n, "type": "ping", "host": "h", "depends": d});
+        assert!(parse_monitors(&[p("a", &[]), p("b", &["a"]), p("c", &["b"])]).is_ok());
+        assert!(parse_monitors(&[p("b", &["a"]), p("a", &[])]).is_ok()); // Reihenfolge egal
+        assert!(parse_monitors(&[p("a", &["b"]), p("b", &["a"])]).err().unwrap().contains("Zyklisch"));
+        assert!(parse_monitors(&[p("a", &["a"])]).err().unwrap().contains("Zyklisch"));
+        assert!(parse_monitors(&[p("a", &["x"])]).err().unwrap().contains("existiert nicht"));
+        assert!(parse_monitors(&[p("a", &[]), p("a", &[])]).err().unwrap().contains("eindeutig"));
+        assert!(parse_monitors(&[json!({"name": "a", "type": "nope"})]).is_err());
+        // simplemonitor-Übernahme: tcp, mehrere Statuscodes, insecure, deaktiviert
+        assert!(parse_monitors(&[json!({"name": "t", "type": "tcp", "host": "h", "port": 8883})]).is_ok());
+        assert!(
+            parse_monitors(&[json!({"name": "s", "type": "ssh", "target": "admin@server1", "command": "uptime"})])
+                .is_ok()
+        );
+        assert!(
+            parse_monitors(&[json!({"name": "s", "type": "ssh", "target": "-oProxyCommand=x", "command": "uptime"})])
+                .is_err()
+        );
+        assert!(
+            parse_monitors(&[json!({"name": "h", "type": "http", "url": "u", "status": [200, 401], "insecure": true})])
+                .is_ok()
+        );
+        assert!(parse_monitors(&[json!({"name": "h", "type": "http", "url": "u", "status": "200"})]).is_err());
+        let l = parse_monitors(&[json!({"name": "a", "type": "ping", "host": "h", "disabled": true}), p("b", &["a"])])
+            .unwrap();
+        assert!(l[0].disabled && !l[1].disabled);
+        assert!(parse_monitors(&[json!({"name": "a", "type": "http"})]).err().unwrap().contains("url"));
+    }
+}

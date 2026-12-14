@@ -1,0 +1,20 @@
+# Grundeinstellungen. Die Checks selbst werden unter /admin angelegt (gespeichert in der DB).
+db = "yasm.db"
+
+[web]
+listen = "0.0.0.0:8080"
+# Schützt /admin (wie auth_token bei zigbee2mqtt). Ohne Token ist der Admin-Bereich gesperrt.
+# Erzeugen z. B. mit: openssl rand -hex 24
+admin_token = "bitte-aendern"
+# Zusätzlich HTTPS (nötig u. a. für Browser-Benachrichtigungen im LAN).
+# Ohne tls_cert/tls_key erzeugt yasm ein selbstsigniertes Zertifikat (yasm-cert.pem/yasm-key.pem neben der DB).
+https_listen = "0.0.0.0:8443"
+# tls_cert = "/etc/ssl/yasm/fullchain.pem"
+# tls_key  = "/etc/ssl/yasm/privkey.pem"
+
+[defaults]
+interval = "60s"
+timeout = "10s"
+fail_after = 2          # erst nach 2 Fehlschlägen in Folge -> FAIL
+
+# Benachrichtigungen (z. B. Teams-Webhook) werden unter /admin angelegt.
