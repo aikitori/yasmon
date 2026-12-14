@@ -90,8 +90,9 @@ cargo deb                  # Debian package, needs `cargo install cargo-deb`
 ### SSH checks under the service
 
 [`packaging/yasmon.service`](packaging/yasmon.service) runs yasmon with a hardened sandbox; `/var/lib/yasmon` is
-also the home directory of the service user. For `ssh` checks, create a key for it and connect once to check the
-host key:
+also the home directory of the service user. For `ssh` checks it needs a key: the check form in the admin area
+shows the public key with a copy button (and can create one), or create it on the command line and connect once
+to check the host key:
 
 ```sh
 sudo -u yasmon ssh-keygen -t ed25519 -N "" -f /var/lib/yasmon/.ssh/id_ed25519

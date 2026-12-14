@@ -35,10 +35,13 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
     axum::serve(listener, router).await.unwrap_or_else(|e| die(format!("http: {e}")));
 }
 
+const NO_CACHE: [(&str, &str); 1] = [("cache-control", "no-cache")];
+
 fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
-        .route("/admin", get(|| async { Html(include_str!("../static/admin.html")) }))
+        // no-cache: nach einem Update soll der Browser nie die alte Seite zeigen
+        .route("/", get(|| async { (NO_CACHE, Html(include_str!("../static/index.html"))) }))
+        .route("/admin", get(|| async { (NO_CACHE, Html(include_str!("../static/admin.html"))) }))
         // ECharts 6 (Apache-2.0) eingebettet: läuft auch ohne Internetzugang
         .route(
             "/echarts.min.js",
@@ -49,7 +52,10 @@ fn router(app: Arc<App>) -> Router {
                 )
             }),
         )
-        .route("/style.css", get(|| async { ([("content-type", "text/css")], include_str!("../static/style.css")) }))
+        .route(
+            "/style.css",
+            get(|| async { (NO_CACHE, [("content-type", "text/css")], include_str!("../static/style.css")) }),
+        )
         // öffentlich
         .route("/api/status", get(status))
         .route("/api/history", get(history))
@@ -60,6 +66,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/sinks", get(list_sinks).post(create_sink))
         .route("/api/sinks/test", post(test_sink))
         .route("/api/sinks/{name}", put(update_sink).delete(remove_sink))
+        .route("/api/ssh-key", get(ssh_key).post(create_ssh_key))
         .with_state(app)
 }
 
@@ -254,6 +261,53 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
     };
     sink.deliver(&demo).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- SSH-Schlüssel für ssh-Checks ----------
+
+/// Öffentlicher Schlüssel des Benutzers, unter dem yasmon läuft (den nutzt auch ssh).
+fn public_key() -> Option<(std::path::PathBuf, String)> {
+    let dir = std::env::home_dir()?.join(".ssh");
+    ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"].iter().find_map(|f| {
+        let p = dir.join(f);
+        std::fs::read_to_string(&p).ok().map(|k| (p, k.trim().to_string()))
+    })
+}
+
+fn key_json() -> Json<Value> {
+    Json(match public_key() {
+        Some((path, key)) => json!({ "path": path, "key": key }),
+        None => json!({ "path": null, "key": null }),
+    })
+}
+
+async fn ssh_key(State(app): S, h: HeaderMap) -> Result<Json<Value>, Fail> {
+    auth(&app, &h)?;
+    Ok(key_json())
+}
+
+/// Erzeugt ein ed25519-Schlüsselpaar ohne Passphrase – nie über einen vorhandenen Schlüssel hinweg.
+async fn create_ssh_key(State(app): S, h: HeaderMap) -> Result<Json<Value>, Fail> {
+    auth(&app, &h)?;
+    if public_key().is_none() {
+        let dir = std::env::home_dir().ok_or(bad("kein Home-Verzeichnis".into()))?.join(".ssh");
+        // ältere ssh-keygen-Versionen legen ~/.ssh nicht selbst an
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(&dir)
+            .map_err(|e| bad(format!("{}: {e}", dir.display())))?;
+        let file = dir.join("id_ed25519");
+        let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+        let out = tokio::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", &format!("yasmon@{}", host.trim()), "-f"])
+            .arg(&file)
+            .output()
+            .await
+            .map_err(|e| bad(format!("ssh-keygen: {e}")))?;
+        if !out.status.success() {
+            return Err(bad(format!("ssh-keygen: {}", String::from_utf8_lossy(&out.stderr).trim())));
+        }
+    }
+    Ok(key_json())
 }
 
 // ---------- HTTPS-Zertifikat ----------
