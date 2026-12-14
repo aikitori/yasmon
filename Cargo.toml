@@ -1,6 +1,6 @@
 [package]
 name = "yasmon"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 description = "Yet another status monitor: ping, HTTP, TLS certificates, MQTT, systemd, SSH and script checks with a web UI"
 license = "MIT"

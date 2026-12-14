@@ -149,7 +149,7 @@ async function render() {
     // Gleichstand: Status (Gestörte zuerst), dann Reihenfolge aus dem Admin-Bereich.
     const rank = { fail: 0, unknown: 1, skipped: 2, ok: 3 };
     const keys = [m => rank[m.state], m => m.name, m => m.kind, m => -m.since, m => m.failures,
-                  m => uptime_24h[m.name], m => m.last_check ? m.latency_ms : null, m => -m.last_check, m => m.msg];
+                  m => uptime_24h[m.name], m => m.last_check && m.state !== 'fail' ? m.latency_ms : null, m => -m.last_check, m => m.msg];
     const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
       : typeof a === 'string' ? a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' }) : (a > b) - (a < b);
     const [col, dir] = sortBy;
@@ -176,7 +176,7 @@ async function render() {
       }
       tr.append(td(m.state.toUpperCase(), 's ' + m.state), name, td(m.kind, 'k'), td(ago(m.since), 'num'),
                 td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
-                td(m.last_check ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
+                td(m.last_check && m.state !== 'fail' ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
       tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
       rows.push(tr);
       if (open === m.name) rows.push(await detail(m));

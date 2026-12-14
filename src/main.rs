@@ -338,13 +338,18 @@ async fn run(idx: usize, m: MonitorCfg, delay: Duration, state: Shared, app: Arc
                 Err(_) => (Outcome::Fail(format!("Timeout nach {timeout:?}")), None),
             },
         };
+        // Ein Fehlschlag misst keine Antwortzeit (sonst z. B. das Timeout als Spitze im Diagramm,
+        // auch in der Karenz, in der der Zustand noch OK ist): letzter Wert bleibt stehen.
+        let failed = matches!(outcome, Outcome::Fail(_));
         let (snap, changed, alert) = {
             let mut s = state.write().unwrap();
             let st = &mut s[idx];
             let before = st.state;
             let alert = apply(st, outcome, fail_after, now());
-            let ms = measured_ms.unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0);
-            st.latency_ms = (ms * 1000.0).round() / 1000.0;
+            if !failed {
+                let ms = measured_ms.unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0);
+                st.latency_ms = (ms * 1000.0).round() / 1000.0;
+            }
             (st.clone(), st.state != before, alert)
         };
         if let Err(e) = app.db.record(&snap, changed) {
