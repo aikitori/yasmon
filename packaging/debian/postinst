@@ -5,6 +5,9 @@ if [ "$1" = configure ]; then
     getent passwd yasmon >/dev/null ||
         adduser --system --group --home /var/lib/yasmon --no-create-home --shell /usr/sbin/nologin yasmon
 
+    # Home = Datenverzeichnis: sofort anlegen, nicht erst beim Dienststart (ssh-keygen braucht es)
+    install -d -o yasmon -g yasmon -m 700 /var/lib/yasmon
+
     # Konfig enthält das Admin-Token: nur root und der Dienst dürfen sie lesen
     chgrp yasmon /etc/yasmon/yasmon.toml
     chmod 640 /etc/yasmon/yasmon.toml
