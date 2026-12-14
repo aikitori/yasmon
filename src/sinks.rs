@@ -129,7 +129,7 @@ fn placeholder(key: &str, s: &Status) -> Option<String> {
         "state" => s.state.as_str().into(),
         "STATE" => s.state.as_str().to_uppercase(),
         "icon" => icon(s.state).into(),
-        "zustand" => match s.state {
+        "state_text" => match s.state {
             State::Fail => "fehlgeschlagen",
             State::Ok => "erfolgreich",
             State::Skipped => "übersprungen",
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(v["x"], 3);
         assert_eq!(v["keep"], "{unknown}");
         assert_eq!(fill("{msg} um {time}", &s), "Host 192.0.2.1 is not alive um 2026-12-14T08:00:00Z");
-        assert_eq!(fill("{icon} {zustand}", &s), "❌ fehlgeschlagen");
+        assert_eq!(fill("{icon} {state_text}", &s), "❌ fehlgeschlagen");
     }
 
     #[test]

@@ -130,6 +130,14 @@ function load() {
   return running;
 }
 
+// [Spalte, 1 = aufsteigend / -1 = absteigend]; Klick auf den Spaltenkopf, gleiche Spalte dreht um
+let sortBy = JSON.parse(localStorage.getItem('yasmon_sort') || '[0, 1]');
+document.querySelectorAll('table.st th').forEach((th, i) => th.onclick = () => {
+  sortBy = sortBy[0] === i ? [i, -sortBy[1]] : [i, 1];
+  localStorage.setItem('yasmon_sort', JSON.stringify(sortBy));
+  load();
+});
+
 const fmtMs = v => v == null ? '–' : (v < 10 ? v.toFixed(2) : Math.round(v)) + ' ms';
 
 async function render() {
@@ -137,11 +145,21 @@ async function render() {
     const { monitors, uptime_24h } = await (await fetch('api/status')).json();
     notifyChanges(monitors);
     const rows = [];
-    // Gestörte zuerst, sonst Reihenfolge aus dem Admin-Bereich
+    // Schlüssel je Spalte, Reihenfolge wie im <thead>; Zeitspalten nach "vor wie langer Zeit".
+    // Gleichstand: Status (Gestörte zuerst), dann Reihenfolge aus dem Admin-Bereich.
     const rank = { fail: 0, unknown: 1, skipped: 2, ok: 3 };
+    const keys = [m => rank[m.state], m => m.name, m => m.kind, m => -m.since, m => m.failures,
+                  m => uptime_24h[m.name], m => m.last_check ? m.latency_ms : null, m => -m.last_check, m => m.msg];
+    const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
+      : typeof a === 'string' ? a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' }) : (a > b) - (a < b);
+    const [col, dir] = sortBy;
+    document.querySelectorAll('table.st th').forEach((th, i) =>
+      th.ariaSort = i === col ? (dir > 0 ? 'ascending' : 'descending') : null);
     const q = document.getElementById('q').value.trim().toLowerCase();
     const tag = tagOf();
-    const shown = monitors.map((m, i) => [m, i]).sort((a, b) => rank[a[0].state] - rank[b[0].state] || a[1] - b[1]).map(x => x[0])
+    const shown = monitors.map((m, i) => [m, i])
+      .sort(([a, i], [b, j]) => dir * cmp(keys[col](a), keys[col](b)) || rank[a.state] - rank[b.state] || i - j)
+      .map(x => x[0])
       .filter(m => !tag || m.tags.includes(tag))
       .filter(m => !q || `${m.name} ${m.kind} ${m.msg} ${m.state} ${m.tags.join(' ')}`.toLowerCase().includes(q));
     document.getElementById('count').textContent = q || tag ? `${shown.length} von ${monitors.length}` : '';
