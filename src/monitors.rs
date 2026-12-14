@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
-/// Neuer Monitor-Typ = neue Variante + Zweig in kind()/check().
+/// New check type = new variant + branch in kind()/check().
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Monitor {
@@ -14,20 +14,20 @@ pub enum Monitor {
     },
     Http {
         url: String,
-        /// erwarteter Status: 200 oder [200, 401]
+        /// expected status: 200 or [200, 401]
         #[serde(default = "default_status")]
         status: Codes,
         contains: Option<String>,
-        /// ungültige/selbstsignierte Zertifikate akzeptieren
+        /// accept invalid/self-signed certificates
         #[serde(default)]
         insecure: bool,
     },
-    /// TCP-Port erreichbar
+    /// TCP port reachable
     Tcp {
         host: String,
         port: u16,
     },
-    /// TLS-Zertifikat: gültig (System-Trust-Store, Hostname) und noch > warn_days
+    /// TLS certificate: valid (system trust store, host name) and more than warn_days left
     Cert {
         host: String,
         #[serde(default = "default_tls_port")]
@@ -35,8 +35,8 @@ pub enum Monitor {
         #[serde(default = "default_warn_days")]
         warn_days: i64,
     },
-    /// Dauerhafte Verbindung, eine je Broker. Ohne topic: nur "verbunden?".
-    /// Mit topic: letzte Nachricht wird geprüft – condition ("> 20", "= ON"), optional JSON-field und max_age.
+    /// Persistent connection, one per broker. Without topic: only "connected?".
+    /// With topic: the last message is checked – condition ("> 20", "= ON"), optional JSON field and max_age.
     Mqtt {
         host: String,
         #[serde(default = "default_mqtt_port")]
@@ -51,18 +51,18 @@ pub enum Monitor {
         #[serde(default, with = "humantime_serde")]
         max_age: Option<Duration>,
     },
-    /// Lokale systemd-Unit muss aktiv sein (z. B. "nginx.service", "backup.timer")
+    /// a local systemd unit must be active (e.g. "nginx.service", "backup.timer")
     Systemd {
         unit: String,
     },
-    /// Befehl auf einem entfernten Rechner per ssh (nur Schlüssel-Login): Exit 0 = OK, sonst FAIL
+    /// command on a remote host via ssh (key login only): exit 0 = OK, otherwise FAIL
     Ssh {
-        /// "user@host" oder ein Host-Alias aus ~/.ssh/config
+        /// "user@host" or a host alias from ~/.ssh/config
         target: String,
         port: Option<u16>,
         command: String,
     },
-    /// Eigenes Skript (via sh -c): Exit 0 = OK, sonst FAIL; erste Zeile der Ausgabe = Meldung
+    /// own script (via sh -c): exit 0 = OK, otherwise FAIL; first line of output = message
     Script {
         command: String,
     },
@@ -115,33 +115,33 @@ impl Monitor {
         }
     }
 
-    /// Feldprüfung über serde hinaus, beim Speichern aufgerufen.
+    /// Field validation beyond serde, called when saving.
     pub fn validate(&self) -> Result<(), String> {
         match self {
             Monitor::Mqtt { topic, field, condition, .. } => {
                 match topic {
-                    Some(t) if !rumqttc::valid_filter(t) => return Err(format!("topic '{t}' ungültig")),
+                    Some(t) if !rumqttc::valid_filter(t) => return Err(format!("topic '{t}' is invalid")),
                     None if field.is_some() || condition.is_some() => {
-                        return Err("field/condition brauchen ein topic".into());
+                        return Err("field/condition need a topic".into());
                     }
                     _ => {}
                 }
                 condition.as_deref().map_or(Ok(()), |c| parse_condition(c).map(|_| ()))
             }
             Monitor::Systemd { unit } if unit.trim().is_empty() || unit.starts_with('-') => {
-                Err(format!("unit '{unit}' ungültig"))
+                Err(format!("unit '{unit}' is invalid"))
             }
-            // "-" am Anfang würde ssh als Option lesen
+            // a leading "-" would be read by ssh as an option
             Monitor::Ssh { target, .. } if target.trim().is_empty() || target.starts_with('-') => {
-                Err(format!("target '{target}' ungültig"))
+                Err(format!("target '{target}' is invalid"))
             }
-            Monitor::Ssh { command, .. } if command.trim().is_empty() => Err("command ist leer".into()),
-            Monitor::Script { command } if command.trim().is_empty() => Err("command ist leer".into()),
+            Monitor::Ssh { command, .. } if command.trim().is_empty() => Err("command is empty".into()),
+            Monitor::Script { command } if command.trim().is_empty() => Err("command is empty".into()),
             _ => Ok(()),
         }
     }
 
-    /// Ok((meldung, gemessene Zeit in ms falls genauer als die Gesamtdauer)) oder Err(fehlermeldung)
+    /// Ok((message, measured time in ms if more precise than the total duration)) or Err(error message)
     pub async fn check(&self, timeout: Duration) -> Result<(String, Option<f64>), String> {
         let plain = |r: Result<String, String>| r.map(|m| (m, None));
         match self {
@@ -168,15 +168,15 @@ impl Monitor {
     }
 }
 
-// ponytail: System-ping statt Raw-Socket, braucht kein CAP_NET_RAW; Ceiling: ein Prozess pro Check
-/// Liefert die echte RTT; die Prozessdauer (1–3 ms Start) würde LAN-Pings verfälschen.
+// ponytail: system ping instead of a raw socket; ceiling: one process per check
+/// Returns the real RTT; the process duration (1–3 ms startup) would distort LAN pings.
 async fn ping(host: &str, timeout: Duration) -> Result<(String, Option<f64>), String> {
     let out = Command::new("ping")
         .args(["-c1", "-n", "-W", &timeout.as_secs().max(1).to_string(), "--", host])
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|e| format!("ping nicht ausführbar: {e}"))?;
+        .map_err(|e| format!("cannot run ping: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if out.status.success() {
         let rtt = stdout.split("time=").nth(1).and_then(|s| s.split_whitespace().next());
@@ -184,7 +184,7 @@ async fn ping(host: &str, timeout: Duration) -> Result<(String, Option<f64>), St
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let last = stderr.lines().chain(stdout.lines()).rfind(|l| !l.trim().is_empty());
-    Err(last.unwrap_or("keine Antwort").trim().to_string())
+    Err(last.unwrap_or("no reply").trim().to_string())
 }
 
 async fn http(
@@ -203,7 +203,7 @@ async fn http(
     if let Some(c) = contains {
         let body = r.text().await.map_err(|e| chain(&e))?;
         if !body.contains(c) {
-            return Err(format!("'{c}' nicht im Body"));
+            return Err(format!("'{c}' not in body"));
         }
     }
     Ok(format!("HTTP {code}"))
@@ -227,17 +227,17 @@ async fn cert(host: &str, port: u16, warn_days: i64) -> Result<String, String> {
         CFG.get_or_init(|| ClientConfig::with_platform_verifier().map(Arc::new).map_err(|e| e.to_string())).clone()?;
     let name = ServerName::try_from(host.to_string()).map_err(|e| format!("{host}: {e}"))?;
     let stream = tokio::net::TcpStream::connect((host, port)).await.map_err(|e| chain(&e))?;
-    // Ungültige/abgelaufene/falsche Zertifikate scheitern schon hier mit sprechender Meldung
+    // invalid/expired/wrong certificates already fail here with a meaningful message
     let tls = tokio_rustls::TlsConnector::from(cfg).connect(name, stream).await.map_err(|e| chain(&e))?;
-    let der = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).ok_or("kein Zertifikat")?;
+    let der = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).ok_or("no certificate")?;
     let (_, x) = x509_parser::parse_x509_certificate(der).map_err(|e| e.to_string())?;
     let not_after = x.validity().not_after;
     let days = (not_after.timestamp() - crate::now() as i64) / 86400;
-    let msg = format!("gültig noch {days} Tage (bis {not_after})");
+    let msg = format!("valid for {days} more days (until {not_after})");
     if days < warn_days { Err(msg) } else { Ok(msg) }
 }
 
-// ---------- MQTT: eine dauerhafte Verbindung je Broker, Monitore melden nur ihr Topic an ----------
+// ---------- MQTT: one persistent connection per broker, checks only register their topic ----------
 
 #[derive(Hash, PartialEq, Eq, Clone)]
 struct BrokerKey {
@@ -257,16 +257,16 @@ struct Broker {
 struct BrokerState {
     connected: bool,
     err: String,
-    /// abonnierte Filter -> letzte passende Nachricht (empfangen, topic, payload)
+    /// subscribed filter -> last matching message (received, topic, payload)
     filters: HashMap<String, Option<(Instant, String, String)>>,
 }
 
-// ponytail: Verbindungen leben bis Prozessende, entfernte Topics bleiben abonniert (harmlos)
+// ponytail: connections live until the process exits, removed topics stay subscribed (harmless)
 fn broker(key: &BrokerKey) -> Arc<Broker> {
     use rumqttc::{AsyncClient, MqttOptions, Transport};
     static BROKERS: OnceLock<Mutex<HashMap<BrokerKey, Arc<Broker>>>> = OnceLock::new();
     let mut map = BROKERS.get_or_init(Default::default).lock().unwrap();
-    let id = map.len(); // eindeutig je Broker, solange die Map nur wächst
+    let id = map.len(); // unique per broker as long as the map only grows
     map.entry(key.clone())
         .or_insert_with(|| {
             let mut o = MqttOptions::new(format!("yasmon-{}-{id}", std::process::id()), &key.host, key.port);
@@ -293,7 +293,7 @@ async fn listen(b: Arc<Broker>, mut ev: rumqttc::EventLoop) {
                 let mut st = b.st.lock().unwrap();
                 st.connected = true;
                 st.err.clear();
-                // clean session -> nach jedem (Re-)Connect alles neu abonnieren, als ein Request
+                // clean session -> resubscribe everything after every (re)connect, as one request
                 let subs: Vec<_> =
                     st.filters.keys().map(|f| SubscribeFilter::new(f.clone(), QoS::AtMostOnce)).collect();
                 if !subs.is_empty() {
@@ -316,7 +316,7 @@ async fn listen(b: Arc<Broker>, mut ev: rumqttc::EventLoop) {
                     st.connected = false;
                     st.err = chain(&e);
                 }
-                tokio::time::sleep(Duration::from_secs(5)).await; // nächster poll() verbindet neu
+                tokio::time::sleep(Duration::from_secs(5)).await; // the next poll() reconnects
             }
         }
     }
@@ -331,14 +331,14 @@ async fn mqtt(
     timeout: Duration,
 ) -> Result<String, String> {
     let b = broker(key);
-    let mut fresh = false; // erster Check nach Anmeldung des Topics bzw. vor dem ersten Connect
+    let mut fresh = false; // first check after registering the topic or before the first connect
     {
         let mut st = b.st.lock().unwrap();
         if let Some(t) = topic
             && !st.filters.contains_key(t)
         {
             st.filters.insert(t.to_string(), None);
-            // nicht verbunden: ConnAck abonniert alle Filter; schlägt es fehl, nächster Check versucht es neu
+            // not connected: ConnAck subscribes all filters; if that fails, the next check tries again
             if st.connected && b.client.try_subscribe(t, rumqttc::QoS::AtMostOnce).is_err() {
                 st.filters.remove(t);
             }
@@ -346,8 +346,8 @@ async fn mqtt(
         }
         fresh |= !st.connected && st.err.is_empty();
     }
-    // Nur beim ersten Mal kurz auf Verbindung und erste (retained) Nachricht warten,
-    // sonst sofort bewerten – ein stilles Topic soll nicht jeden Check verlangsamen.
+    // Only the first time wait briefly for the connection and the first (retained) message,
+    // otherwise evaluate right away – a quiet topic should not slow down every check.
     let deadline = Instant::now() + if fresh { timeout.mul_f32(0.8) } else { Duration::ZERO };
     loop {
         {
@@ -369,15 +369,15 @@ fn evaluate(
     max_age: Option<Duration>,
 ) -> Result<String, String> {
     if !st.connected {
-        return Err(if st.err.is_empty() { "verbinde…".into() } else { format!("nicht verbunden: {}", st.err) });
+        return Err(if st.err.is_empty() { "connecting…".into() } else { format!("not connected: {}", st.err) });
     }
     let Some(t) = topic else { return Ok("verbunden".into()) };
     let Some((at, real_topic, payload)) = st.filters.get(t).cloned().flatten() else {
-        return Err(format!("noch keine Nachricht auf {t}"));
+        return Err(format!("no message on {t} yet"));
     };
     let age = at.elapsed();
     if let Some(max) = max_age.filter(|m| age > *m) {
-        return Err(format!("{real_topic}: letzte Nachricht vor {}s (max {}s)", age.as_secs(), max.as_secs()));
+        return Err(format!("{real_topic}: last message {}s ago (max {}s)", age.as_secs(), max.as_secs()));
     }
     let value = extract(&payload, field).map_err(|e| format!("{real_topic}: {e}"))?;
     match condition {
@@ -386,14 +386,14 @@ fn evaluate(
     }
 }
 
-/// Wert aus dem Payload: ganz, oder per field ("a.b") aus JSON.
+/// Value from the payload: as a whole, or by field ("a.b") from JSON.
 fn extract(payload: &str, field: Option<&str>) -> Result<String, String> {
     let Some(f) = field else { return Ok(first_line(payload)) };
-    let v: Value = serde_json::from_str(payload).map_err(|_| format!("kein JSON: {}", first_line(payload)))?;
+    let v: Value = serde_json::from_str(payload).map_err(|_| format!("not JSON: {}", first_line(payload)))?;
     match v.pointer(&format!("/{}", f.replace('.', "/"))) {
         Some(Value::String(s)) => Ok(s.clone()),
         Some(x) => Ok(x.to_string()),
-        None => Err(format!("Feld '{f}' fehlt")),
+        None => Err(format!("field '{f}' missing")),
     }
 }
 
@@ -402,10 +402,10 @@ fn parse_condition(c: &str) -> Result<(&'static str, &str), String> {
     ["==", ">=", "<=", "=", "<", ">"]
         .into_iter()
         .find_map(|op| c.strip_prefix(op).map(|rhs| (op, rhs.trim())))
-        .ok_or_else(|| format!("condition '{c}': Operator fehlt (=, <, >, >=, <=)"))
+        .ok_or_else(|| format!("condition '{c}': operator missing (=, <, >, >=, <=)"))
 }
 
-/// Zahlen werden numerisch verglichen, alles andere als Text.
+/// Numbers are compared numerically, everything else as text.
 fn compare(value: &str, cond: &str) -> Result<bool, String> {
     let (op, rhs) = parse_condition(cond)?;
     let v = value.trim();
@@ -435,11 +435,11 @@ async fn systemd(unit: &str) -> Result<String, String> {
     systemd_state(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Wertet die Ausgabe von `systemctl show -p LoadState,ActiveState,SubState` aus.
+/// Evaluates the output of `systemctl show -p LoadState,ActiveState,SubState`.
 fn systemd_state(out: &str) -> Result<String, String> {
     let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).unwrap_or("?");
     if get("LoadState") == "not-found" {
-        return Err("Unit nicht gefunden".into());
+        return Err("unit not found".into());
     }
     let msg = format!("{} ({})", get("ActiveState"), get("SubState"));
     if get("ActiveState") == "active" { Ok(msg) } else { Err(msg) }
@@ -449,10 +449,10 @@ async fn script(command: &str) -> Result<String, String> {
     run(Command::new("sh").args(["-c", command])).await
 }
 
-// ponytail: System-ssh statt SSH-Bibliothek – nutzt ~/.ssh/config, Schlüssel und known_hosts des yasmon-Benutzers
+// ponytail: system ssh instead of an SSH library – uses ~/.ssh/config, keys and known_hosts of the yasmon user
 async fn ssh(target: &str, port: Option<u16>, command: &str, timeout: Duration) -> Result<String, String> {
     let mut cmd = Command::new("ssh");
-    cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]) // nie nach Passwort fragen
+    cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]) // never ask for a password
         .args(["-o", &format!("ConnectTimeout={}", timeout.as_secs().max(1))]);
     if let Some(p) = port {
         cmd.args(["-p", &p.to_string()]);
@@ -460,7 +460,7 @@ async fn ssh(target: &str, port: Option<u16>, command: &str, timeout: Duration) 
     run(cmd.args(["--", target, command])).await
 }
 
-/// Führt einen Befehl aus: Exit 0 = OK, sonst FAIL; Meldung = erste Ausgabezeile (stdout, sonst stderr).
+/// Runs a command: exit 0 = OK, otherwise FAIL; message = first output line (stdout, else stderr).
 async fn run(cmd: &mut Command) -> Result<String, String> {
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
     let out = cmd.kill_on_drop(true).output().await.map_err(|e| format!("{program}: {e}"))?;
@@ -475,12 +475,12 @@ async fn run(cmd: &mut Command) -> Result<String, String> {
     }
 }
 
-/// Erste nicht-leere Zeile, gekürzt – für Meldungen aus fremder Ausgabe.
+/// First non-empty line, shortened – for messages from external output.
 fn first_line(s: &str) -> String {
     s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect()
 }
 
-/// reqwest-Fehler sagen erst mit ihrer source()-Kette, was los ist.
+/// reqwest errors only tell what is wrong together with their source() chain.
 pub fn chain(e: &dyn std::error::Error) -> String {
     let mut s = e.to_string();
     let mut src = e.source();
@@ -501,7 +501,7 @@ mod tests {
         assert!(!compare("21.5", "< 20").unwrap());
         assert!(compare("20", ">= 20.0").unwrap());
         assert!(compare("20", "<=20").unwrap());
-        assert!(compare("9", "< 10").unwrap()); // numerisch, nicht "9" > "10"
+        assert!(compare("9", "< 10").unwrap()); // numeric, not "9" > "10"
         assert!(compare("ON", "= ON").unwrap());
         assert!(compare("ON", "== ON").unwrap());
         assert!(!compare("OFF", "= ON").unwrap());
@@ -520,9 +520,9 @@ mod tests {
         );
         assert_eq!(
             systemd_state("LoadState=not-found\nActiveState=inactive\nSubState=dead\n"),
-            Err("Unit nicht gefunden".into())
+            Err("unit not found".into())
         );
-        // Timer/oneshot: "active (waiting)" zählt als OK
+        // timer/oneshot: "active (waiting)" counts as OK
         assert!(systemd_state("LoadState=loaded\nActiveState=active\nSubState=waiting\n").is_ok());
     }
 

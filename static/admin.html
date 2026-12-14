@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="yasmon – Checks verwalten">
+<meta name="description" content="yasmon – manage checks">
 <title>yasmon – Admin</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -55,35 +55,36 @@
   <div class="brand">yasmon</div>
   <nav><a href="./">Status</a><a href="admin" class="active">Admin</a></nav>
   <div class="spacer"></div>
-  <button type="button" id="logoutBtn" class="ghost" hidden>Abmelden</button>
+  <button type="button" id="langBtn" class="ghost"></button>
+  <button type="button" id="logoutBtn" class="ghost" hidden>Log out</button>
 </header>
 <main>
 <div id="msg" role="status"></div>
 
 <div id="login" class="card login" hidden>
   <div class="pad">
-    <h2>Anmelden</h2>
-    <p class="muted">Token = <code>admin_token</code> aus der <code>yasmon.toml</code>.</p>
+    <h2>Log in</h2>
+    <p class="muted" data-i18n-html>Token = <code>admin_token</code> from <code>yasmon.toml</code>.</p>
     <form id="loginForm">
       <input id="token" type="password" placeholder="Admin-Token" autocomplete="current-password" aria-label="Admin-Token">
-      <button class="primary">Anmelden</button>
+      <button class="primary">Log in</button>
     </form>
   </div>
 </div>
 
 <div id="main" hidden>
-  <nav class="tabs" aria-label="Bereich">
+  <nav class="tabs" aria-label="Section">
     <a href="#checks" id="tab-checks">Checks <span id="count" class="muted"></span></a>
-    <a href="#sinks" id="tab-sinks">Benachrichtigungen <span id="sinkCount" class="muted"></span></a>
-    <a href="#backup" id="tab-backup">Sicherung</a>
+    <a href="#sinks" id="tab-sinks">Notifications <span id="sinkCount" class="muted"></span></a>
+    <a href="#backup" id="tab-backup">Backup</a>
   </nav>
   <section id="checks">
   <div class="toolbar">
     <h1 class="sr-only">Checks</h1>
-    <input id="q" type="text" placeholder="Suchen…" aria-label="Checks filtern" style="max-width:220px">
-    <button type="button" onclick="document.getElementById('csv').click()">CSV importieren</button>
-    <input id="csv" type="file" accept=".csv,text/csv" hidden aria-label="CSV-Datei">
-    <button type="button" class="primary" id="newBtn">+ Neuer Check</button>
+    <input id="q" type="text" placeholder="Search…" aria-label="Filter checks" style="max-width:220px">
+    <button type="button" onclick="document.getElementById('csv').click()">Import CSV</button>
+    <input id="csv" type="file" accept=".csv,text/csv" hidden aria-label="CSV file">
+    <button type="button" class="primary" id="newBtn">+ New check</button>
   </div>
 
   <div id="editor" class="card" hidden>
@@ -92,8 +93,8 @@
       <form id="form">
         <div class="grid" id="fields"></div>
         <div class="bar" style="margin-top:1.2rem">
-          <button class="primary">Speichern</button>
-          <button type="button" id="cancelBtn">Abbrechen</button>
+          <button class="primary">Save</button>
+          <button type="button" id="cancelBtn">Cancel</button>
         </div>
       </form>
     </div>
@@ -102,32 +103,31 @@
   <div id="bulk" class="card" hidden>
     <div class="pad bar">
       <strong id="bulkCount"></strong>
-      <select id="bulkField" aria-label="Feld"></select>
-      <select id="bulkMode" aria-label="Aktion"></select>
+      <select id="bulkField" aria-label="Field"></select>
+      <select id="bulkMode" aria-label="Action"></select>
       <span id="bulkValue"></span>
-      <button type="button" class="primary" id="bulkApply">Anwenden</button>
-      <button type="button" class="ghost" id="bulkClear">Auswahl aufheben</button>
+      <button type="button" class="primary" id="bulkApply">Apply</button>
+      <button type="button" class="ghost" id="bulkClear">Clear selection</button>
     </div>
   </div>
 
   <div class="card">
     <table>
-      <thead><tr><th class="sel"><input type="checkbox" id="all" aria-label="Alle sichtbaren auswählen"></th><th class="sortable">Name</th><th class="sortable">Ziel</th><th class="sortable">Intervall</th><th class="sortable">Abhängig von</th><th></th></tr></thead>
+      <thead><tr><th class="sel"><input type="checkbox" id="all" aria-label="Select all visible"></th><th class="sortable">Name</th><th class="sortable">Target</th><th class="sortable">Interval</th><th class="sortable">Depends on</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
   <details>
-    <summary>CSV-Format</summary>
-    <p>Erste Zeile = Feldnamen (<code>name;type;host;url;port;topic;condition;…</code>), Trenner <code>;</code> oder <code>,</code>.
-    Leere Zellen werden ignoriert, gleichnamige Checks ersetzt. <code>depends</code> und <code>tags</code>: mit Komma getrennt.</p>
+    <summary>CSV format</summary>
+    <p data-i18n-html>First row = field names (<code>name;type;host;url;port;topic;condition;…</code>), separator <code>;</code> or <code>,</code>. Empty cells are ignored, checks with the same name are replaced. <code>depends</code> and <code>tags</code>: comma-separated.</p>
   </details>
 
   </section>
 
   <section id="sinks" hidden>
   <div class="toolbar">
-    <h1 class="sr-only">Benachrichtigungen</h1>
-    <button type="button" class="primary" id="newSinkBtn">+ Neue Benachrichtigung</button>
+    <h1 class="sr-only">Notifications</h1>
+    <button type="button" class="primary" id="newSinkBtn">+ New notification</button>
   </div>
 
   <div id="sinkEditor" class="card" hidden>
@@ -136,36 +136,56 @@
       <form id="sinkForm">
         <div class="grid">
           <label for="s_name">Name</label>
-          <input id="s_name" type="text" required placeholder="z. B. Teams Technik">
-          <label for="s_url">Webhook-URL</label>
-          <input id="s_url" type="text" required placeholder="https://…">
-          <label for="s_format">Format</label>
-          <select id="s_format">
+          <input id="s_name" type="text" required placeholder="e.g. Teams IT">
+          <label for="s_type">Type</label>
+          <select id="s_type">
+            <option value="webhook">Webhook</option>
+            <option value="email">Email</option>
+          </select>
+          <label for="s_url" class="wh">Webhook URL</label>
+          <input id="s_url" class="wh" type="text" placeholder="https://…">
+          <label for="s_format" class="wh">Format</label>
+          <select id="s_format" class="wh">
             <option value="teams">Microsoft Teams (Workflows)</option>
-            <option value="json">JSON / eigene Payload (Power Automate, ntfy, Node-RED …)</option>
+            <option value="json">JSON / custom payload (Power Automate, ntfy, Node-RED …)</option>
           </select>
-          <label for="s_template" class="tpl">Payload (optional)</label>
-          <textarea id="s_template" class="tpl" rows="8" spellcheck="false"
-            placeholder='leer = Status-Objekt. Beispiel: {"text": "{icon} {name} ist {STATE}: {msg}"}'></textarea>
-          <p class="tpl muted" style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Platzhalter:
-            <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{state_text}</code> (fehlgeschlagen/erfolgreich) <code>{msg}</code>
-            <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code>
-            <code>{time}</code> <code>{since}</code> – Werte sind JSON-sicher. Ist das Ergebnis kein JSON,
-            geht es als Text raus (z. B. ntfy).</p>
-          <label for="s_headers">Header (optional)</label>
-          <textarea id="s_headers" rows="2" spellcheck="false" placeholder="Authorization: Bearer …&#10;eine Zeile je Header"></textarea>
-          <label for="s_on">Senden bei</label>
+          <label for="s_host" class="em">SMTP server</label>
+          <input id="s_host" class="em" type="text" placeholder="smtp.example.com">
+          <label for="s_security" class="em">Security</label>
+          <select id="s_security" class="em">
+            <option value="starttls">STARTTLS (port 587)</option>
+            <option value="tls">TLS (port 465)</option>
+            <option value="none">none (port 25)</option>
+          </select>
+          <label for="s_port" class="em">Port</label>
+          <input id="s_port" class="em" type="text" placeholder="optional">
+          <label for="s_user" class="em">User</label>
+          <input id="s_user" class="em" type="text" autocomplete="off" placeholder="optional">
+          <label for="s_pass" class="em">Password</label>
+          <input id="s_pass" class="em" type="password" autocomplete="new-password" placeholder="optional">
+          <label for="s_from" class="em">From</label>
+          <input id="s_from" class="em" type="text" placeholder="yasmon &lt;yasmon@example.com&gt;">
+          <label for="s_to" class="em">To</label>
+          <input id="s_to" class="em" type="text" placeholder="ops@example.com, …">
+          <label for="s_template" class="tpl">Template (optional)</label>
+          <textarea id="s_template" class="tpl" rows="8" spellcheck="false"></textarea>
+          <p class="tpl muted" data-i18n-html style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Placeholders: <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{state_text}</code> (German: fehlgeschlagen/erfolgreich) <code>{msg}</code> <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code> <code>{time}</code> <code>{since}</code> – in webhook payloads values are JSON-escaped; a result that is not JSON is sent as text (e.g. ntfy).</p>
+          <label for="s_headers" class="wh">Headers (optional)</label>
+          <textarea id="s_headers" class="wh" rows="2" spellcheck="false" placeholder="Authorization: Bearer …&#10;one header per line"></textarea>
+          <label for="s_on">Send on</label>
           <select id="s_on">
-            <option value="change">Zustandswechsel (FAIL und wieder OK)</option>
-            <option value="every">jedem Check (Logger)</option>
+            <option value="change">State change (FAIL and back to OK)</option>
+            <option value="every">every check (logger)</option>
           </select>
-          <label for="s_disabled">Deaktiviert</label>
+          <label for="s_default">Default channel</label>
+          <label class="check"><input id="s_default" type="checkbox"> <span class="muted">used for checks without their own selection</span></label>
+          <label for="s_disabled">Disabled</label>
           <input id="s_disabled" type="checkbox">
         </div>
         <div class="bar" style="margin-top:1.2rem">
-          <button class="primary">Speichern</button>
-          <button type="button" id="testSinkBtn">Test senden</button>
-          <button type="button" id="cancelSinkBtn">Abbrechen</button>
+          <button class="primary">Save</button>
+          <button type="button" id="testSinkBtn">Send test</button>
+          <button type="button" id="cancelSinkBtn">Cancel</button>
         </div>
       </form>
     </div>
@@ -173,65 +193,65 @@
 
   <div class="card">
     <table>
-      <thead><tr><th>Name</th><th>Format</th><th>Ziel</th><th>Senden bei</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Format</th><th>Target</th><th>Send on</th><th></th></tr></thead>
       <tbody id="sinkRows"></tbody>
     </table>
   </div>
   </section>
   <section id="backup" hidden>
   <div class="card"><div class="pad">
-    <h2>Sicherung herunterladen</h2>
-    <p class="muted">Die ganze Datenbank: Checks, Benachrichtigungen (mit Webhook-URLs, Headern, MQTT-Passwörtern) und Verlauf.
-      Sicher aufbewahren.</p>
-    <button type="button" class="primary" id="backupBtn">Sicherung herunterladen</button>
+    <h2>Download backup</h2>
+    <p class="muted">The whole database: checks, notifications (including webhook URLs, headers and MQTT passwords) and history. Keep it safe.</p>
+    <button type="button" class="primary" id="backupBtn">Download backup</button>
   </div></div>
   <div class="card" style="margin-top:1rem"><div class="pad">
-    <h2>Wiederherstellen</h2>
-    <p class="muted">Ersetzt <strong>alle</strong> Checks, Benachrichtigungen und den Verlauf durch die der Datei.
-      Die Datei wird vorher geprüft; ist sie ungültig, ändert sich nichts. Vorher am besten eine aktuelle Sicherung herunterladen.</p>
-    <button type="button" class="danger" onclick="document.getElementById('restoreFile').click()">Sicherung hochladen …</button>
-    <input id="restoreFile" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden aria-label="Sicherungsdatei">
+    <h2>Restore</h2>
+    <p class="muted" data-i18n-html>Replaces <strong>all</strong> checks, notifications and the history with those from the file. The file is validated first; if it is invalid, nothing changes. Best download a current backup first.</p>
+    <button type="button" class="danger" onclick="document.getElementById('restoreFile').click()">Upload backup …</button>
+    <input id="restoreFile" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden aria-label="Backup file">
   </div></div>
   </section>
 </div>
 </main>
 
+<script src="i18n.js"></script>
 <script>
-// Feld: [key, art, beschriftung, platzhalter]; art: text|num|bool|dur|list
+// Field: [key, kind, label, placeholder]; kind: text|num|bool|dur|list
 const COMMON = [
   ['name', 'text', 'Name', ''],
-  ['interval', 'dur', 'Intervall', 'Standard aus yasmon.toml, z. B. 60s'],
-  ['timeout', 'dur', 'Timeout', 'z. B. 10s'],
-  ['fail_after', 'num', 'FAIL nach n Fehlern', '1'],
-  ['depends', 'list', 'Abhängig von', 'Namen, kommagetrennt'],
-  ['tags', 'list', 'Tags', 'z. B. vpn, kunde-a'],
-  ['disabled', 'bool', 'Deaktiviert', ''],
+  ['interval', 'dur', 'Interval', 'default from yasmon.toml, e.g. 60s'],
+  ['timeout', 'dur', 'Timeout', 'e.g. 10s'],
+  ['fail_after', 'num', 'FAIL after n failures', '1'],
+  ['depends', 'list', 'Depends on', 'names, comma-separated'],
+  ['tags', 'list', 'Tags', 'e.g. vpn, customer-a'],
+  ['notify', 'list', 'Notifications', ''],
+  ['disabled', 'bool', 'Disabled', ''],
 ];
 const TYPES = {
   ping: [['host', 'text', 'Host', '192.168.1.1']],
-  http: [['url', 'text', 'URL', 'https://…'], ['status', 'nums', 'Erwarteter Status', '200 oder 200, 401'],
-         ['contains', 'text', 'Body enthält', 'optional'], ['insecure', 'bool', 'Zertifikat nicht prüfen', '']],
+  http: [['url', 'text', 'URL', 'https://…'], ['status', 'nums', 'Expected status', '200 or 200, 401'],
+         ['contains', 'text', 'Body contains', 'optional'], ['insecure', 'bool', 'Skip certificate check', '']],
   tcp: [['host', 'text', 'Host', 'mqtt.example.com'], ['port', 'num', 'Port', '8883']],
   cert: [['host', 'text', 'Host', 'example.com'], ['port', 'num', 'Port', '443'],
-         ['warn_days', 'num', 'Warnen ab Tagen', '14']],
+         ['warn_days', 'num', 'Warn days before expiry', '14']],
   mqtt: [['host', 'text', 'Broker', '192.168.1.10'], ['port', 'num', 'Port', '1883'], ['tls', 'bool', 'TLS (mqtts)', ''],
-         ['username', 'text', 'Benutzer', 'optional'], ['password', 'text', 'Passwort', 'optional'],
-         ['topic', 'text', 'Topic', 'leer = nur Verbindung prüfen; + und # erlaubt'],
-         ['field', 'text', 'JSON-Feld', 'optional, z. B. temp oder a.b'],
-         ['condition', 'text', 'Bedingung', 'z. B. > 20, <= 5, = ON'],
-         ['max_age', 'dur', 'Max. Alter', 'z. B. 5m']],
+         ['username', 'text', 'User', 'optional'], ['password', 'text', 'Password', 'optional'],
+         ['topic', 'text', 'Topic', 'empty = only check the connection; + and # allowed'],
+         ['field', 'text', 'JSON field', 'optional, e.g. temp or a.b'],
+         ['condition', 'text', 'Condition', 'e.g. > 20, <= 5, = ON'],
+         ['max_age', 'dur', 'Max. age', 'e.g. 5m']],
   systemd: [['unit', 'text', 'Unit', 'nginx.service, backup.timer …']],
-  ssh: [['target', 'text', 'Ziel', 'user@host oder Alias aus ~/.ssh/config'], ['port', 'num', 'Port', '22'],
-        ['command', 'text', 'Befehl', 'systemctl is-active nginx']],
-  script: [['command', 'text', 'Befehl (sh -c)', '/opt/checks/backup.sh']],
+  ssh: [['target', 'text', 'Target', 'user@host or alias from ~/.ssh/config'], ['port', 'num', 'Port', '22'],
+        ['command', 'text', 'Command', 'systemctl is-active nginx']],
+  script: [['command', 'text', 'Command (sh -c)', '/opt/checks/backup.sh']],
 };
 const fieldsOf = type => [COMMON[0], ...(TYPES[type] || []), ...COMMON.slice(1)];
 const findField = (type, key) => fieldsOf(type).find(f => f[0] === key);
 
 let token = localStorage.getItem('yasmon_token') || '';
 let monitors = [];
-let editing = null; // Name des bearbeiteten Checks, null = neu
-const selected = new Set(); // Namen für die Massenbearbeitung
+let editing = null; // name of the check being edited, null = new
+const selected = new Set(); // names selected for bulk edit
 
 const $ = id => document.getElementById(id);
 function show(text, ok) { const m = $('msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; if (ok) setTimeout(() => m.className = '', 3000); }
@@ -241,22 +261,22 @@ async function api(method, path, body) {
     method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+  if (r.status === 401) { logout(); throw new Error(T('Wrong token')); }
   if (!r.ok) throw new Error(await r.text());
   return r.status === 204 ? null : r.json();
 }
 
 const YES = ['1', 'true', 'ja', 'yes', 'x', 'on', 'wahr'];
 
-// String aus Formular/CSV -> JSON-Wert; undefined = weglassen
+// string from form/CSV -> JSON value; undefined = leave out
 function toValue(kind, s) {
   s = (s ?? '').trim();
   if (s === '') return undefined;
-  if (kind === 'num') { const n = Number(s); if (!Number.isFinite(n)) throw new Error(`"${s}" ist keine Zahl`); return n; }
+  if (kind === 'num') { const n = Number(s); if (!Number.isFinite(n)) throw new Error(T('"{s}" is not a number', { s })); return n; }
   if (kind === 'bool') return YES.includes(s.toLowerCase());
   if (kind === 'nums') {
     const n = s.split(',').map(x => Number(x.trim()));
-    if (n.some(x => !Number.isInteger(x))) throw new Error(`"${s}" sind keine Zahlen`);
+    if (n.some(x => !Number.isInteger(x))) throw new Error(T('"{s}" are not numbers', { s }));
     return n.length === 1 ? n[0] : n;
   }
   if (kind === 'list') return s.split(',').map(x => x.trim()).filter(Boolean);
@@ -264,7 +284,7 @@ function toValue(kind, s) {
 }
 const fromValue = (kind, v) => v === undefined ? '' : Array.isArray(v) ? v.join(', ') : String(v);
 
-// Kurzbeschreibung des Ziels für die Tabelle
+// short description of the target for the table
 function target(m) {
   if (m.type === 'mqtt') return `${m.host}:${m.port || 1883}${m.topic ? ' · ' + m.topic : ''}${m.condition ? ' ' + m.condition : ''}`;
   if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${m.command}`;
@@ -284,39 +304,40 @@ function render() {
     const [col, dir] = sortBy, key = SORT_KEYS[col];
     shown.sort((a, b) => {
       const x = key(a), y = key(b);
-      if (x == null || y == null) return (x == null) - (y == null); // leere Werte immer ans Ende
+      if (x == null || y == null) return (x == null) - (y == null); // empty values always last
       return dir * (typeof x === 'string' ? natural(x, y) : x - y);
     });
   }
-  $('count').textContent = q ? `${shown.length} von ${monitors.length}` : `(${monitors.length})`;
+  $('count').textContent = q ? T('{n} of {m}', { n: shown.length, m: monitors.length }) : `(${monitors.length})`;
   $('rows').replaceChildren(...shown.map(m => {
     const tr = el('tr');
     if (m.disabled) tr.style.opacity = .55;
     const sel = el('td', 'sel'), box = el('input');
     Object.assign(box, { type: 'checkbox', checked: selected.has(m.name) });
-    box.setAttribute('aria-label', `${m.name} auswählen`);
+    box.setAttribute('aria-label', T('Select {name}', { name: m.name }));
     box.onchange = () => { box.checked ? selected.add(m.name) : selected.delete(m.name); render(); };
     sel.append(box);
     const name = el('td');
     name.append(el('strong', '', m.name), ' ', el('span', 'tag', m.type));
-    if (m.disabled) name.append(' ', el('span', 'tag', 'deaktiviert'));
+    if (m.disabled) name.append(' ', el('span', 'tag', T('disabled')));
     for (const t of m.tags || []) name.append(' ', el('span', 'chip', t));
     const actions = el('td', 'actions');
-    actions.append(button('Bearbeiten', 'ghost', () => openEditor(m)), ' ', button('Löschen', 'danger ghost', () => del(m.name)));
-    tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted', m.interval || 'Standard'),
+    actions.append(button(T('Edit'), 'ghost', () => openEditor(m)), ' ', button(T('Delete'), 'danger ghost', () => del(m.name)));
+    tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted', m.interval || T('default')),
               el('td', 'muted', (m.depends || []).join(', ') || '–'), actions);
     return tr;
   }));
   $('all').checked = shown.length > 0 && shown.every(m => selected.has(m.name));
   $('all').onchange = () => { for (const m of shown) $('all').checked ? selected.add(m.name) : selected.delete(m.name); render(); };
   $('bulk').hidden = !selected.size;
-  $('bulkCount').textContent = `${selected.size} ausgewählt:`;
-  if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="6" class="empty">Noch keine Checks – „+ Neuer Check“ oder CSV importieren.</td></tr>';
+  $('bulkCount').textContent = T('{n} selected:', { n: selected.size });
+  if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="6" class="empty"></td></tr>';
+  if (!monitors.length) $('rows').querySelector('td').textContent = T('No checks yet – use "+ New check" or import a CSV.');
 }
 
-// Sortierung: Klick = aufsteigend, nochmal = absteigend, drittes Mal = gespeicherte Reihenfolge
+// Sorting: click = ascending, again = descending, third time = stored order
 const natural = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' });
-const seconds = d => { // "90s", "5m", "1h 30m" -> Sekunden
+const seconds = d => { // "90s", "5m", "1h 30m" -> seconds
   const u = { ms: .001, s: 1, sec: 1, m: 60, min: 60, h: 3600, d: 86400 };
   return [...String(d).matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/g)].reduce((t, [, n, x]) => t + n * (u[x] ?? NaN), 0);
 };
@@ -331,37 +352,37 @@ document.querySelectorAll('#checks th.sortable').forEach((th, i) => th.onclick =
 
 function openEditor(m) {
   editing = m ? m.name : null;
-  $('editorTitle').textContent = m ? `„${m.name}“ bearbeiten` : 'Neuer Check';
+  $('editorTitle').textContent = m ? T('Edit "{name}"', { name: m.name }) : T('New check');
   $('editor').hidden = false;
   buildFields(m ? m.type : 'ping', m || {});
   $('editor').scrollIntoView({ behavior: 'smooth' });
 }
 
-// Öffentlicher Schlüssel von yasmon zum Eintragen auf den Zielrechnern (im ssh-Formular)
+// yasmon's public key to add on the target hosts (in the ssh form)
 function sshKeyBox() {
   const box = el('div', 'keybox');
   const draw = k => {
     if (!k.key) {
-      box.replaceChildren(el('p', 'muted', 'yasmon hat noch keinen SSH-Schlüssel.'),
-        button('Schlüssel erzeugen', 'primary', async () => { try { draw(await api('POST', 'ssh-key')); } catch (e) { show(e.message); } }));
+      box.replaceChildren(el('p', 'muted', T('yasmon has no SSH key yet.')),
+        button(T('Create key'), 'primary', async () => { try { draw(await api('POST', 'ssh-key')); } catch (e) { show(e.message); } }));
       return;
     }
     const cmd = `mkdir -p ~/.ssh && echo '${k.key}' >> ~/.ssh/authorized_keys`;
-    const copyBtn = (text, what) => {
-      const b = button(`${what} kopieren`, '', async () => {
-        try { await navigator.clipboard.writeText(text); b.textContent = 'Kopiert ✓'; }
-        catch { b.textContent = 'Kopieren nicht erlaubt (nur über HTTPS) – bitte markieren'; }
+    const copyBtn = (text, label) => {
+      const b = button(T(label), '', async () => {
+        try { await navigator.clipboard.writeText(text); b.textContent = T('Copied ✓'); }
+        catch { b.textContent = T('Copying not allowed (HTTPS only) – please select the text'); }
       });
       return b;
     };
     box.replaceChildren(
-      el('p', 'muted', 'Öffentlicher Schlüssel von yasmon – beim Ziel-Benutzer in ~/.ssh/authorized_keys eintragen:'),
+      el('p', 'muted', T('Public key of yasmon – add it to ~/.ssh/authorized_keys of the target user:')),
       el('code', 'pubkey', k.key),
-      el('p', 'muted', 'oder auf dem Zielrechner als dieser Benutzer ausführen:'),
+      el('p', 'muted', T('or run this on the target host as that user:')),
       el('code', 'pubkey', cmd),
       el('div', 'bar', ''),
     );
-    box.lastChild.append(copyBtn(k.key, 'Schlüssel'), copyBtn(cmd, 'Befehl'));
+    box.lastChild.append(copyBtn(k.key, 'Copy key'), copyBtn(cmd, 'Copy command'));
   };
   api('GET', 'ssh-key').then(draw).catch(e => box.replaceChildren(el('p', 'muted', e.message)));
   return box;
@@ -372,31 +393,38 @@ function buildFields(type, values) {
   const typeSel = document.createElement('select'); typeSel.id = 'f_type';
   for (const t of Object.keys(TYPES)) typeSel.add(new Option(t, t, false, t === type));
   typeSel.onchange = () => buildFields(typeSel.value, collect(true));
-  const tl = document.createElement('label'); tl.textContent = 'Typ'; tl.htmlFor = 'f_type';
+  const tl = document.createElement('label'); tl.textContent = T('Type'); tl.htmlFor = 'f_type';
   g.append(tl, typeSel);
   for (const [key, kind, label, ph] of fieldsOf(type)) {
     if (key === COMMON[1][0]) {
       if (type === 'ssh') g.append(sshKeyBox());
       const sep = document.createElement('div'); sep.className = 'sep'; g.append(sep);
     }
-    const l = document.createElement('label'); l.textContent = label; l.htmlFor = 'f_' + key;
-    if (kind === 'list') { g.append(l, chipInput(key, values[key], SUGGEST[key], ph)); continue; }
+    const l = document.createElement('label'); l.textContent = T(label); l.htmlFor = 'f_' + key;
+    if (key === 'notify') { g.append(l, chipInput(key, values.notify?.length === 0 ? ['none'] : values.notify, SUGGEST.notify, notifyHint())); continue; }
+    if (kind === 'list') { g.append(l, chipInput(key, values[key], SUGGEST[key], T(ph))); continue; }
     const i = document.createElement('input'); i.id = 'f_' + key; i.dataset.key = key; i.dataset.kind = kind;
     if (kind === 'bool') { i.type = 'checkbox'; i.checked = !!values[key]; }
-    else { i.type = 'text'; i.placeholder = ph; i.value = fromValue(kind, values[key]); }
+    else { i.type = 'text'; i.placeholder = T(ph); i.value = fromValue(kind, values[key]); }
     if (key === 'name') i.required = true;
     g.append(l, i);
   }
 }
 
-// Vorschläge für die Chip-Felder
+// names of the default channels: used by checks without their own selection
+const defaultSinks = () => sinks.filter(s => s.default !== false).map(s => s.name);
+const notifyHint = () => T('empty = default channels') + (defaultSinks().length ? ': ' + defaultSinks().join(', ') : '')
+  + ' · ' + T('none = no notifications');
+
+// suggestions for the chip fields
 const SUGGEST = {
+  notify: () => ['none', ...sinks.map(s => s.name)],
   depends: () => monitors.map(m => m.name).filter(n => n !== editing && n !== $('f_name')?.value.trim()),
   tags: () => [...new Set(monitors.flatMap(m => m.tags || []))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })),
 };
 
-// Listenfeld als Chips: Enter/Komma fügt hinzu, × oder Backspace (im leeren Feld) entfernt.
-// Vorschläge über ein natives <datalist> mit Einzelwerten. Die Werte liegen in box.values.
+// List field as chips: Enter/comma adds, × or Backspace (in the empty field) removes.
+// Suggestions via a native <datalist> of single values. The values live in box.values.
 function chipInput(key, initial, candidates, placeholder) {
   const box = el('div', 'chipbox');
   box.values = [...(initial || [])];
@@ -413,7 +441,7 @@ function chipInput(key, initial, candidates, placeholder) {
     chips.replaceChildren(...box.values.map(v => {
       const c = el('span', 'chip', v);
       const x = button('×', 'x', () => { box.values = box.values.filter(y => y !== v); draw(); input.focus(); });
-      x.setAttribute('aria-label', `${v} entfernen`);
+      x.setAttribute('aria-label', T('Remove {v}', { v }));
       c.append(x);
       return c;
     }));
@@ -428,25 +456,26 @@ function chipInput(key, initial, candidates, placeholder) {
     if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); add(input.value); }
     else if (e.key === 'Backspace' && !input.value && box.values.length) { box.values.pop(); draw(); }
   });
-  // Auswahl aus der Vorschlagsliste kommt als input-Event ohne Tastendruck
+  // picking from the suggestion list arrives as an input event without a key press
   input.addEventListener('input', e => {
     if ((!e.inputType || e.inputType === 'insertReplacementText') && candidates?.().includes(input.value)) add(input.value);
   });
-  input.addEventListener('focus', draw); // Vorschläge aktuell halten (z. B. nach Namensänderung)
+  input.addEventListener('focus', draw); // keep suggestions current (e.g. after a rename)
   box.onclick = e => { if (e.target === box || e.target === chips) input.focus(); };
   box.append(chips, input, list);
   draw();
   return box;
 }
 
-// lenient: beim Typwechsel Werte mitnehmen, auch wenn ungültig
+// lenient: keep values when switching the type, even if invalid
 function collect(lenient) {
   const m = { type: $('f_type').value };
   for (const i of $('fields').querySelectorAll('input')) {
     const { key, kind } = i.dataset;
     if (kind === 'chips') {
       const vals = [...i.closest('.chipbox').values, ...toValue('list', i.value) || []];
-      if (vals.length) m[key] = [...new Set(vals)];
+      if (key === 'notify' && vals.includes('none')) m.notify = []; // no notifications for this check
+      else if (vals.length) m[key] = [...new Set(vals)];
       continue;
     }
     if (kind === 'bool') { if (i.checked) m[key] = true; continue; }
@@ -463,38 +492,38 @@ async function save(ev) {
     if (editing === null) await api('POST', 'monitors', m);
     else await api('PUT', 'monitors/' + encodeURIComponent(editing), m);
     $('editor').hidden = true;
-    show(`„${m.name}“ gespeichert`, true);
+    show(T('"{name}" saved', { name: m.name }), true);
     await load();
   } catch (e) { show(e.message); }
 }
 
 async function del(name) {
-  if (!confirm(`„${name}“ löschen?`)) return;
-  try { await api('DELETE', 'monitors/' + encodeURIComponent(name)); show(`„${name}“ gelöscht`, true); await load(); }
+  if (!confirm(T('Delete "{name}"?', { name }))) return;
+  try { await api('DELETE', 'monitors/' + encodeURIComponent(name)); show(T('"{name}" deleted', { name }), true); await load(); }
   catch (e) { show(e.message); }
 }
 
-// ---------- Massenbearbeitung: ausgewählte Checks ändern, Speichern über den Import (alles oder nichts) ----------
+// ---------- Bulk edit: change the selected checks, saved through the import (all or nothing) ----------
 
-const BULK = ['depends', 'tags', 'interval', 'timeout', 'fail_after', 'disabled'];
+const BULK = ['depends', 'tags', 'notify', 'interval', 'timeout', 'fail_after', 'disabled'];
 const bulkField = () => { const key = $('bulkField').value; return [key, findField('ping', key)[1]]; };
 
 function bulkModes() {
   const [, kind] = bulkField();
-  const modes = kind === 'list' ? { add: 'hinzufügen', remove: 'entfernen', set: 'ersetzen durch' }
-    : kind === 'bool' ? { on: 'deaktivieren', off: 'aktivieren' }
-    : { set: 'setzen auf', unset: 'auf Standard zurücksetzen' };
-  $('bulkMode').replaceChildren(...Object.entries(modes).map(([v, t]) => new Option(t, v)));
+  const modes = kind === 'list' ? { add: 'add', remove: 'remove', set: 'replace with' }
+    : kind === 'bool' ? { on: 'disable', off: 'enable' }
+    : { set: 'set to', unset: 'reset to default' };
+  $('bulkMode').replaceChildren(...Object.entries(modes).map(([v, t]) => new Option(T(t), v)));
   bulkValueInput();
 }
 
 function bulkValueInput() {
   const [key, kind] = bulkField();
   let w = [];
-  if (kind === 'list') w = [chipInput('bulk', [], SUGGEST[key], 'Werte…')];
+  if (kind === 'list') w = [chipInput('bulk', [], SUGGEST[key], T('Values…'))];
   else if ($('bulkMode').value === 'set') {
     const i = el('input');
-    Object.assign(i, { type: 'text', id: 'f_bulk', placeholder: findField('ping', key)[3] });
+    Object.assign(i, { type: 'text', id: 'f_bulk', placeholder: T(findField('ping', key)[3]) });
     w = [i];
   }
   $('bulkValue').replaceChildren(...w);
@@ -506,36 +535,40 @@ async function bulkApply() {
     const v = kind === 'list' ? [...new Set([...i.closest('.chipbox').values, ...toValue('list', i.value) || []])]
       : i ? toValue(kind, i.value) : undefined;
     if ((mode === 'add' || mode === 'remove' || (mode === 'set' && kind !== 'list')) && (v === undefined || v.length === 0))
-      throw new Error('Wert fehlt');
+      throw new Error(T('Value missing'));
     const changed = monitors.filter(m => selected.has(m.name)).map(m => {
       m = structuredClone(m);
-      const own = x => !(key === 'depends' && x === m.name); // nicht von sich selbst abhängig
-      const cur = m[key] || [];
-      let nv; // undefined = Feld entfernen (Standard)
+      const own = x => !(key === 'depends' && x === m.name); // never depend on itself
+      // without its own list a check uses the default channels: add/remove start from those
+      const cur = m[key] || (key === 'notify' ? defaultSinks() : []);
+      let nv; // undefined = remove the field (default)
       if (mode === 'add') nv = [...new Set([...cur, ...v])].filter(own);
       else if (mode === 'remove') nv = cur.filter(x => !v.includes(x));
       else if (mode === 'set') nv = kind === 'list' ? v.filter(own) : v;
       else if (mode === 'on') nv = true;
-      if (nv === undefined || (Array.isArray(nv) && !nv.length)) delete m[key]; else m[key] = nv;
+      // notify: "none" or removing the last channel means no notifications ([]), an empty "set" the defaults
+      const none = key === 'notify' && (v?.includes?.('none') || mode === 'remove');
+      if (key === 'notify' && nv) nv = v.includes('none') && mode !== 'remove' ? [] : nv.filter(x => x !== 'none');
+      if (nv === undefined || (Array.isArray(nv) && !nv.length && !none)) delete m[key]; else m[key] = nv;
       return m;
     });
     const what = `${$('bulkField').selectedOptions[0].text} ${$('bulkMode').selectedOptions[0].text}${i ? ' ' + [v].flat().join(', ') : ''}`;
-    if (!confirm(`${changed.length} Checks ändern: ${what}?`)) return;
+    if (!confirm(T('Change {n} checks: {what}?', { n: changed.length, what }))) return;
     await api('POST', 'monitors/import', changed);
-    show(`${changed.length} Checks geändert`, true);
+    show(T('{n} checks changed', { n: changed.length }), true);
     await load();
     bulkValueInput();
   } catch (e) { show(e.message); }
 }
 
-$('bulkField').replaceChildren(...BULK.map(k => new Option(k === 'disabled' ? 'Check' : findField('ping', k)[2], k)));
+$('bulkField').replaceChildren(...BULK.map(k => new Option(k === 'disabled' ? 'Check' : T(findField('ping', k)[2]), k)));
 $('bulkField').onchange = bulkModes;
 $('bulkMode').onchange = bulkValueInput;
 $('bulkApply').onclick = bulkApply;
 $('bulkClear').onclick = () => { selected.clear(); render(); };
 bulkModes();
 
-// RFC-4180-CSV mit ; oder , (Excel-DE nimmt ;)
+// RFC 4180 CSV with ; or , (German Excel uses ;)
 function parseCSV(text) {
   text = text.replace(/^﻿/, '');
   const first = text.split('\n')[0];
@@ -555,18 +588,18 @@ function parseCSV(text) {
 
 function csvToMonitors(text) {
   const [head, ...rows] = parseCSV(text);
-  if (!head) throw new Error('CSV ist leer');
+  if (!head) throw new Error(T('CSV is empty'));
   const keys = head.map(h => h.trim().toLowerCase());
-  if (!keys.includes('name') || !keys.includes('type')) throw new Error('CSV braucht die Spalten name und type');
+  if (!keys.includes('name') || !keys.includes('type')) throw new Error(T('CSV needs the columns name and type'));
   return rows.map((r, n) => {
-    const line = `Zeile ${n + 2}`;
+    const line = T('Line {n}', { n: n + 2 });
     const type = (r[keys.indexOf('type')] || '').trim();
-    if (!TYPES[type]) throw new Error(`${line}: unbekannter type "${type}"`);
+    if (!TYPES[type]) throw new Error(T('{line}: unknown type "{type}"', { line, type }));
     const m = { type };
     keys.forEach((k, i) => {
       if (k === 'type' || !(r[i] || '').trim()) return;
       const f = findField(type, k);
-      if (!f) throw new Error(`${line}: Spalte "${k}" gibt es bei type ${type} nicht`);
+      if (!f) throw new Error(T('{line}: column "{k}" does not exist for type {type}', { line, k, type }));
       try { m[k] = toValue(f[1], r[i]); } catch (e) { throw new Error(`${line}, ${k}: ${e.message}`); }
     });
     return m;
@@ -579,15 +612,15 @@ async function importCSV() {
   try {
     const list = csvToMonitors(await file.text());
     await api('POST', 'monitors/import', list);
-    show(`${list.length} Checks importiert`, true);
+    show(T('{n} checks imported', { n: list.length }), true);
     await load();
-  } catch (e) { show('Import abgebrochen, nichts geändert:\n' + e.message); }
+  } catch (e) { show(T('Import aborted, nothing changed:\n') + e.message); }
 }
 
-// ---------- Benachrichtigungen ----------
+// ---------- Notifications ----------
 
 let sinks = [];
-let editingSink = null; // Name der bearbeiteten Benachrichtigung, null = neu
+let editingSink = null; // name of the notification being edited, null = new
 const FORMATS = { teams: 'Microsoft Teams', json: 'JSON' };
 
 function renderSinks() {
@@ -597,27 +630,38 @@ function renderSinks() {
     if (s.disabled) tr.style.opacity = .55;
     const name = el('td');
     name.append(el('strong', '', s.name));
-    if (s.disabled) name.append(' ', el('span', 'tag', 'deaktiviert'));
-    // nur der Host: Teams-URLs enthalten ein Geheimnis (sig=…)
-    const host = (() => { try { return new URL(s.url).host; } catch { return s.url; } })();
+    if (s.default !== false) name.append(' ', el('span', 'chip', T('default')));
+    if (s.disabled) name.append(' ', el('span', 'tag', T('disabled')));
+    // host only: Teams URLs contain a secret (sig=…)
+    const host = s.type === 'email' ? s.to : (() => { try { return new URL(s.url).host; } catch { return s.url; } })();
     const actions = el('td', 'actions');
-    actions.append(button('Bearbeiten', 'ghost', () => openSink(s)), ' ', button('Löschen', 'danger ghost', () => delSink(s.name)));
-    tr.append(name, el('td', 'muted', FORMATS[s.format || 'json']), el('td', 'target', host),
-              el('td', 'muted', s.on === 'every' ? 'jedem Check' : 'Zustandswechsel'), actions);
+    actions.append(button(T('Edit'), 'ghost', () => openSink(s)), ' ', button(T('Delete'), 'danger ghost', () => delSink(s.name)));
+    tr.append(name, el('td', 'muted', s.type === 'email' ? T('Email') : FORMATS[s.format || 'json']), el('td', 'target', host),
+              el('td', 'muted', T(s.on === 'every' ? 'every check' : 'state change')), actions);
     return tr;
   }));
-  if (!sinks.length) $('sinkRows').innerHTML = '<tr><td colspan="5" class="empty">Noch keine Benachrichtigung – z. B. einen Teams-Webhook anlegen.</td></tr>';
+  if (!sinks.length) $('sinkRows').innerHTML = '<tr><td colspan="5" class="empty"></td></tr>';
+  if (!sinks.length) $('sinkRows').querySelector('td').textContent = T('No notifications yet – add a Teams webhook, for example.');
 }
 
 function openSink(s) {
   editingSink = s ? s.name : null;
-  $('sinkTitle').textContent = s ? `„${s.name}“ bearbeiten` : 'Neue Benachrichtigung';
+  $('sinkTitle').textContent = s ? T('Edit "{name}"', { name: s.name }) : T('New notification');
   $('s_name').value = s?.name || '';
+  $('s_type').value = s?.type || 'webhook';
   $('s_url').value = s?.url || '';
   $('s_format').value = s?.format || 'teams';
   $('s_template').value = s?.template || '';
   $('s_headers').value = s?.headers || '';
-  tplVisible();
+  $('s_host').value = s?.host || '';
+  $('s_security').value = s?.security || 'starttls';
+  $('s_port').value = s?.port || '';
+  $('s_user').value = s?.username || '';
+  $('s_pass').value = s?.password || '';
+  $('s_from').value = s?.from || '';
+  $('s_to').value = s?.to || '';
+  $('s_default').checked = s?.default !== false;
+  sinkVisible();
   $('s_on').value = s?.on || 'change';
   $('s_disabled').checked = !!s?.disabled;
   $('sinkEditor').hidden = false;
@@ -625,9 +669,18 @@ function openSink(s) {
 }
 
 function sinkFromForm() {
-  const s = { name: $('s_name').value.trim(), type: 'webhook', url: $('s_url').value.trim(), format: $('s_format').value, on: $('s_on').value };
-  if ($('s_format').value === 'json' && $('s_template').value.trim()) s.template = $('s_template').value;
-  if ($('s_headers').value.trim()) s.headers = $('s_headers').value.trim();
+  const v = id => $(id).value.trim();
+  const s = { name: v('s_name'), type: v('s_type'), on: v('s_on'), default: $('s_default').checked };
+  if (s.type === 'email') {
+    Object.assign(s, { host: v('s_host'), security: v('s_security'), from: v('s_from'), to: v('s_to') });
+    if (v('s_port')) s.port = toValue('num', v('s_port'));
+    if (v('s_user')) s.username = v('s_user');
+    if ($('s_pass').value) s.password = $('s_pass').value;
+  } else {
+    Object.assign(s, { url: v('s_url'), format: v('s_format') });
+    if (v('s_headers')) s.headers = v('s_headers');
+  }
+  if (!$('s_template').hidden && v('s_template')) s.template = $('s_template').value;
   if ($('s_disabled').checked) s.disabled = true;
   return s;
 }
@@ -639,20 +692,20 @@ async function saveSink(ev) {
     if (editingSink === null) await api('POST', 'sinks', s);
     else await api('PUT', 'sinks/' + encodeURIComponent(editingSink), s);
     $('sinkEditor').hidden = true;
-    show(`„${s.name}“ gespeichert`, true);
+    show(T('"{name}" saved', { name: s.name }), true);
     await load();
   } catch (e) { show(e.message); }
 }
 
 async function testSink() {
   if (!$('sinkForm').reportValidity()) return;
-  try { await api('POST', 'sinks/test', sinkFromForm()); show('Testnachricht gesendet – kam sie an?', true); }
-  catch (e) { show('Test fehlgeschlagen: ' + e.message); }
+  try { await api('POST', 'sinks/test', sinkFromForm()); show(T('Test message sent – did it arrive?'), true); }
+  catch (e) { show(T('Test failed: ') + e.message); }
 }
 
 async function delSink(name) {
-  if (!confirm(`Benachrichtigung „${name}“ löschen?`)) return;
-  try { await api('DELETE', 'sinks/' + encodeURIComponent(name)); show(`„${name}“ gelöscht`, true); await load(); }
+  if (!confirm(T('Delete notification "{name}"?', { name }))) return;
+  try { await api('DELETE', 'sinks/' + encodeURIComponent(name)); show(T('"{name}" deleted', { name }), true); await load(); }
   catch (e) { show(e.message); }
 }
 
@@ -665,12 +718,12 @@ async function load() {
   render();
 }
 
-// ---------- Sicherung ----------
+// ---------- Backup ----------
 
 async function downloadBackup() {
   try {
     const r = await fetch('api/backup', { headers: { 'Authorization': 'Bearer ' + token } });
-    if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+    if (r.status === 401) { logout(); throw new Error(T('Wrong token')); }
     if (!r.ok) throw new Error(await r.text());
     const a = el('a');
     a.href = URL.createObjectURL(await r.blob());
@@ -678,20 +731,20 @@ async function downloadBackup() {
     a.download = `yasmon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.db`;
     a.click();
     URL.revokeObjectURL(a.href);
-  } catch (e) { show('Sicherung fehlgeschlagen: ' + e.message); }
+  } catch (e) { show(T('Backup failed: ') + e.message); }
 }
 
 async function restoreBackup() {
   const file = $('restoreFile').files[0]; $('restoreFile').value = '';
-  if (!file || !confirm(`„${file.name}“ wiederherstellen?\n\nAlle Checks, Benachrichtigungen und der Verlauf werden ersetzt.`)) return;
+  if (!file || !confirm(T('Restore "{name}"?\n\nAll checks, notifications and the history will be replaced.', { name: file.name }))) return;
   try {
     const r = await fetch('api/restore', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: file });
-    if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+    if (r.status === 401) { logout(); throw new Error(T('Wrong token')); }
     if (!r.ok) throw new Error(await r.text());
     const n = await r.json();
-    show(`Wiederhergestellt: ${n.monitors} Checks, ${n.sinks} Benachrichtigungen, Verlauf`, true);
+    show(T('Restored: {m} checks, {s} notifications, history', { m: n.monitors, s: n.sinks }), true);
     await load();
-  } catch (e) { show('Wiederherstellen abgebrochen, nichts geändert:\n' + e.message); }
+  } catch (e) { show(T('Restore aborted, nothing changed:\n') + e.message); }
 }
 
 function logout() { token = ''; localStorage.removeItem('yasmon_token'); $('main').hidden = true; $('login').hidden = false; $('logoutBtn').hidden = true; }
@@ -707,7 +760,7 @@ $('newBtn').onclick = () => openEditor(null);
 $('cancelBtn').onclick = () => $('editor').hidden = true;
 $('csv').onchange = importCSV;
 $('logoutBtn').onclick = logout;
-// Reiter: #checks (Standard) oder #sinks
+// Tabs: #checks (default), #sinks or #backup
 function showTab() {
   const tab = ['#sinks', '#backup'].includes(location.hash) ? location.hash.slice(1) : 'checks';
   for (const t of ['checks', 'sinks', 'backup']) { $(t).hidden = t !== tab; $('tab-' + t).classList.toggle('on', t === tab); }
@@ -717,8 +770,19 @@ showTab();
 $('newSinkBtn').onclick = () => openSink(null);
 $('cancelSinkBtn').onclick = () => $('sinkEditor').hidden = true;
 $('sinkForm').onsubmit = saveSink;
-const tplVisible = () => document.querySelectorAll('.tpl').forEach(e => e.hidden = $('s_format').value !== 'json');
-$('s_format').onchange = tplVisible;
+// show the fields of the chosen type; the template is for JSON webhooks and email
+function sinkVisible() {
+  const email = $('s_type').value === 'email';
+  document.querySelectorAll('#sinkForm .wh').forEach(e => e.hidden = email);
+  document.querySelectorAll('#sinkForm .em').forEach(e => e.hidden = !email);
+  document.querySelectorAll('#sinkForm .tpl').forEach(e => e.hidden = !email && $('s_format').value !== 'json');
+  for (const id of ['s_host', 's_from', 's_to']) $(id).required = email;
+  $('s_url').required = !email;
+  $('s_template').placeholder = email ? T('empty = standard mail text')
+    : T('empty = status object. Example: {"text": "{icon} {name} is {STATE}: {msg}"}');
+}
+$('s_type').onchange = sinkVisible;
+$('s_format').onchange = sinkVisible;
 $('testSinkBtn').onclick = testSink;
 $('backupBtn').onclick = downloadBackup;
 $('restoreFile').onchange = restoreBackup;

@@ -34,6 +34,7 @@ page and the configuration. The UI is in German.
 **Web UI**
 - Public, compact status page: failures first, sortable columns, search, 24 h availability, history per check with a timeline
   and a response-time chart, browser notifications on failure and recovery
+- Web UI in English or German (toggle in the header)
 - Admin area protected by a token: create and edit checks in forms, tags as chips, name suggestions for
   dependencies, sortable list, bulk edit (dependencies, tags, interval, … for many checks at once),
   mass import from CSV (`;` or `,`, Excel-friendly)
@@ -43,8 +44,10 @@ page and the configuration. The UI is in German.
 **History and alerts**
 - Every result is stored in SQLite. Older data is thinned out automatically (raw for 2 days, then 10-minute,
   hourly and daily buckets), but kept at full resolution around state changes and never mixes failures with OK
-- Notifications via webhook: Microsoft Teams (Workflows, Adaptive Card), plain JSON, or your own payload with
-  placeholders like `{name}`, `{state}`, `{msg}`; custom HTTP headers and a "send test" button
+- Notifications by email (SMTP with STARTTLS/TLS) or webhook: Microsoft Teams (Workflows, Adaptive Card),
+  plain JSON, or your own payload with placeholders like `{name}`, `{state}`, `{msg}`; custom HTTP headers and
+  a "send test" button
+- Default channels for all checks, or a channel selection per check
 
 ## Installation
 
@@ -141,7 +144,7 @@ Room temperature;mqtt;192.0.2.10;;1883;home/+/temp;temp;> 18;;mqtt
 - The admin token protects everything that can run commands (`script`, `ssh`); keep it secret and prefer HTTPS.
 - Checks run as the user running yasmon. `ssh` checks use that user's keys, `~/.ssh/config` and `known_hosts`
   (new hosts are accepted on first contact).
-- The database contains webhook URLs, webhook headers and MQTT passwords – do not commit it. The same goes for
+- The database contains webhook URLs, webhook headers, SMTP and MQTT passwords – do not commit it. The same goes for
   backups downloaded from the admin area.
 
 ## License

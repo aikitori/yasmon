@@ -5,14 +5,14 @@ if [ "$1" = configure ]; then
     getent passwd yasmon >/dev/null ||
         adduser --system --group --home /var/lib/yasmon --no-create-home --shell /usr/sbin/nologin yasmon
 
-    # Home = Datenverzeichnis: sofort anlegen, nicht erst beim Dienststart (ssh-keygen braucht es)
+    # home = data directory: create it now, not only on service start (ssh-keygen needs it)
     install -d -o yasmon -g yasmon -m 700 /var/lib/yasmon
 
-    # Konfig enthält das Admin-Token: nur root und der Dienst dürfen sie lesen
+    # the config holds the admin token: only root and the service may read it
     chgrp yasmon /etc/yasmon/yasmon.toml
     chmod 640 /etc/yasmon/yasmon.toml
 
-    # Nie mit einem bekannten Token starten: ist keins gesetzt, ein zufälliges eintragen
+    # never start with a known token: if none is set, write a random one
     if ! grep -q '^admin_token' /etc/yasmon/yasmon.toml; then
         token=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
         sed -i "s|^# admin_token = .*|admin_token = \"$token\"|" /etc/yasmon/yasmon.toml

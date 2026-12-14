@@ -13,7 +13,7 @@ use std::sync::Arc;
 type Fail = (StatusCode, String);
 type S = State<Arc<App>>;
 
-/// HTTP und optional HTTPS starten; kehrt nur bei Fehlern zurück (dann Prozessende).
+/// Starts HTTP and optionally HTTPS; only returns on errors (then the process exits).
 pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
     let router = router(app);
     if let Some(addr) = web.https_listen.clone() {
@@ -23,7 +23,7 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
             .unwrap_or_else(|e| die(format!("https: {} / {}: {e}", cert.display(), key.display())));
         let sock: std::net::SocketAddr = addr.parse().unwrap_or_else(|e| die(format!("https_listen '{addr}': {e}")));
         let r = router.clone();
-        eprintln!("yasmon läuft auf https://{addr}");
+        eprintln!("yasmon running on https://{addr}");
         tokio::spawn(async move {
             if let Err(e) = axum_server::bind_rustls(sock, tls).serve(r.into_make_service()).await {
                 die(format!("https {addr}: {e}"));
@@ -32,7 +32,7 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
     }
     let listener =
         tokio::net::TcpListener::bind(&web.listen).await.unwrap_or_else(|e| die(format!("{}: {e}", web.listen)));
-    eprintln!("yasmon läuft auf http://{}", web.listen);
+    eprintln!("yasmon running on http://{}", web.listen);
     axum::serve(listener, router).await.unwrap_or_else(|e| die(format!("http: {e}")));
 }
 
@@ -40,10 +40,10 @@ const NO_CACHE: [(&str, &str); 1] = [("cache-control", "no-cache")];
 
 fn router(app: Arc<App>) -> Router {
     Router::new()
-        // no-cache: nach einem Update soll der Browser nie die alte Seite zeigen
+        // no-cache: after an update the browser must never show the old page
         .route("/", get(|| async { (NO_CACHE, Html(include_str!("../static/index.html"))) }))
         .route("/admin", get(|| async { (NO_CACHE, Html(include_str!("../static/admin.html"))) }))
-        // ECharts 6 (Apache-2.0) eingebettet: läuft auch ohne Internetzugang
+        // ECharts 6 (Apache-2.0) embedded: works without internet access
         .route(
             "/echarts.min.js",
             get(|| async {
@@ -63,13 +63,17 @@ fn router(app: Arc<App>) -> Router {
             }),
         )
         .route(
+            "/i18n.js",
+            get(|| async { (NO_CACHE, [("content-type", "text/javascript")], include_str!("../static/i18n.js")) }),
+        )
+        .route(
             "/style.css",
             get(|| async { (NO_CACHE, [("content-type", "text/css")], include_str!("../static/style.css")) }),
         )
-        // öffentlich
+        // public
         .route("/api/status", get(status))
         .route("/api/history", get(history))
-        // Admin (Bearer-Token)
+        // admin (bearer token)
         .route("/api/monitors", get(list).post(create))
         .route("/api/monitors/import", post(import))
         .route("/api/monitors/{name}", put(update).delete(remove))
@@ -78,7 +82,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/sinks/{name}", put(update_sink).delete(remove_sink))
         .route("/api/ssh-key", get(ssh_key).post(create_ssh_key))
         .route("/api/backup", get(backup))
-        // ponytail: Datei liegt einmal im RAM; bei sehr großen Verläufen auf Streaming umstellen
+        // ponytail: the file is held in RAM once; switch to streaming for very large histories
         .route("/api/restore", post(restore).layer(DefaultBodyLimit::max(1 << 30)))
         .with_state(app)
 }
@@ -107,20 +111,20 @@ async fn history(State(app): S, Query(q): Query<HistQ>) -> Result<Json<Vec<crate
 
 fn auth(app: &App, h: &HeaderMap) -> Result<(), Fail> {
     let Some(token) = &app.token else {
-        return Err((StatusCode::FORBIDDEN, "Admin gesperrt: [web] admin_token in yasmon.toml setzen".into()));
+        return Err((StatusCode::FORBIDDEN, "admin locked: set [web] admin_token in yasmon.toml".into()));
     };
     let given =
         h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-    // konstante Laufzeit, damit das Token nicht zeichenweise erraten werden kann
+    // constant time, so the token cannot be guessed character by character
     let same = given.len() == token.len() && given.bytes().zip(token.bytes()).fold(0, |acc, (a, b)| acc | (a ^ b)) == 0;
-    if same { Ok(()) } else { Err((StatusCode::UNAUTHORIZED, "Token falsch".into())) }
+    if same { Ok(()) } else { Err((StatusCode::UNAUTHORIZED, "wrong token".into())) }
 }
 
 fn bad(e: String) -> Fail {
     (StatusCode::BAD_REQUEST, e)
 }
 
-/// Lesen-Ändern-Validieren-Speichern-Aktivieren unter einem Lock.
+/// Read-modify-validate-store-activate under one lock.
 fn edit(
     app: &Arc<App>,
     h: &HeaderMap,
@@ -139,27 +143,27 @@ fn edit(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Neuen Eintrag anhängen, Name muss frei sein.
+/// Appends a new entry; the name must be free.
 fn add(list: &mut Vec<Value>, v: Value) -> Result<(), String> {
     let name = name_of(&v)?;
     if list.iter().any(|m| m["name"] == name.as_str()) {
-        return Err(format!("'{name}' existiert bereits"));
+        return Err(format!("'{name}' already exists"));
     }
     list.push(v);
     Ok(())
 }
 
-/// Eintrag `old` ersetzen (auch umbenennen).
+/// Replaces entry `old` (also renames).
 fn replace(list: &mut [Value], old: &str, v: Value) -> Result<(), String> {
     name_of(&v)?;
-    let i = list.iter().position(|m| m["name"] == old).ok_or(format!("'{old}' nicht gefunden"))?;
+    let i = list.iter().position(|m| m["name"] == old).ok_or(format!("'{old}' not found"))?;
     list[i] = v;
     Ok(())
 }
 
 fn name_of(v: &Value) -> Result<String, String> {
-    v.as_object().ok_or("JSON-Objekt erwartet")?;
-    v["name"].as_str().map(str::to_string).ok_or_else(|| "name fehlt".into())
+    v.as_object().ok_or("JSON object expected")?;
+    v["name"].as_str().map(str::to_string).ok_or_else(|| "name missing".into())
 }
 
 // ---------- Checks ----------
@@ -183,7 +187,7 @@ async fn update(
     let res = edit(&app, &h, List::Monitors, |list| {
         replace(list, &old, v)?;
         if new != old {
-            // Umbenennen: Abhängigkeiten der anderen mitziehen
+            // rename: update the dependencies of the others
             for m in list.iter_mut() {
                 if let Some(deps) = m.get_mut("depends").and_then(Value::as_array_mut) {
                     deps.iter_mut().filter(|d| **d == old.as_str()).for_each(|d| *d = new.clone().into());
@@ -193,7 +197,7 @@ async fn update(
         Ok(())
     })?;
     if new != old {
-        app.db.rename_history(&old, &new).map_err(bad)?; // Verlauf zieht mit um
+        app.db.rename_history(&old, &new).map_err(bad)?; // the history moves along
     }
     Ok(res)
 }
@@ -206,17 +210,17 @@ async fn remove(State(app): S, h: HeaderMap, Path(name): Path<String>) -> Result
             .filter_map(|m| m["name"].as_str())
             .collect();
         if !users.is_empty() {
-            return Err(format!("'{name}' wird noch gebraucht von: {}", users.join(", ")));
+            return Err(format!("'{name}' is still needed by: {}", users.join(", ")));
         }
         list.retain(|m| m["name"] != name.as_str());
         Ok(())
     })?;
-    // sonst erbt ein späterer Check gleichen Namens den alten Verlauf
+    // otherwise a later check with the same name inherits the old history
     app.db.delete_history(&name).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Massenimport: gleichnamige werden ersetzt, neue angehängt – alles oder nichts.
+/// Bulk import: same names are replaced, new ones appended – all or nothing.
 async fn import(State(app): S, h: HeaderMap, Json(items): Json<Vec<Value>>) -> Result<StatusCode, Fail> {
     edit(&app, &h, List::Monitors, |list| {
         for v in items {
@@ -230,7 +234,7 @@ async fn import(State(app): S, h: HeaderMap, Json(items): Json<Vec<Value>>) -> R
     })
 }
 
-// ---------- Benachrichtigungen ----------
+// ---------- Notifications ----------
 
 async fn list_sinks(State(app): S, h: HeaderMap) -> Result<Json<Vec<Value>>, Fail> {
     auth(&app, &h)?;
@@ -247,25 +251,48 @@ async fn update_sink(
     Path(old): Path<String>,
     Json(v): Json<Value>,
 ) -> Result<StatusCode, Fail> {
-    edit(&app, &h, List::Sinks, |list| replace(list, &old, v))
+    let new = name_of(&v).map_err(bad)?;
+    let res = edit(&app, &h, List::Sinks, |list| replace(list, &old, v))?;
+    if new != old {
+        // rename: update the notification lists of the checks
+        edit(&app, &h, List::Monitors, |list| {
+            for m in list.iter_mut() {
+                if let Some(n) = m.get_mut("notify").and_then(Value::as_array_mut) {
+                    n.iter_mut().filter(|x| **x == old.as_str()).for_each(|x| *x = new.clone().into());
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(res)
 }
 
 async fn remove_sink(State(app): S, h: HeaderMap, Path(name): Path<String>) -> Result<StatusCode, Fail> {
     edit(&app, &h, List::Sinks, |list| {
+        // otherwise those checks would silently fall back to the default channels
+        let monitors = app.db.load_list(List::Monitors)?;
+        let users: Vec<_> = monitors
+            .iter()
+            .filter(|m| m["notify"].as_array().is_some_and(|n| n.iter().any(|x| x == name.as_str())))
+            .filter_map(|m| m["name"].as_str())
+            .collect();
+        if !users.is_empty() {
+            return Err(format!("'{name}' is still used by: {}", users.join(", ")));
+        }
         list.retain(|m| m["name"] != name.as_str());
         Ok(())
     })
 }
 
-/// Sendet eine Beispielmeldung mit der übergebenen (noch nicht gespeicherten) Einstellung.
+/// Sends a sample message with the given (not yet saved) settings.
 async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<StatusCode, Fail> {
     auth(&app, &h)?;
     let sink = crate::parse_sinks(&[v]).map_err(bad)?.pop().unwrap();
     let demo = crate::Status {
-        name: "yasmon Testnachricht".into(),
+        name: "yasmon test message".into(),
         kind: "test",
         state: crate::State::Fail,
-        msg: "Wenn du das liest, funktioniert die Benachrichtigung.".into(),
+        msg: "If you can read this, the notification works.".into(),
         last_check: crate::now(),
         since: crate::now(),
         failures: 1,
@@ -276,9 +303,9 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------- Sicherung ----------
+// ---------- Backup ----------
 
-/// Temporäre Datei, die beim Verlassen des Gültigkeitsbereichs gelöscht wird.
+/// Temporary file that is deleted when it goes out of scope.
 struct TempFile(std::path::PathBuf);
 impl TempFile {
     fn new(what: &str) -> Self {
@@ -309,8 +336,8 @@ async fn backup(State(app): S, h: HeaderMap) -> Result<([(&'static str, &'static
     Ok(([("content-type", "application/vnd.sqlite3")], bytes))
 }
 
-/// Ersetzt Checks, Benachrichtigungen und Verlauf durch die hochgeladene Sicherung.
-/// Erst wird alles gelesen und geprüft, dann ersetzt – eine ungültige Datei ändert nichts.
+/// Replaces checks, notifications and history with the uploaded backup.
+/// Everything is read and validated first, then replaced – an invalid file changes nothing.
 async fn restore(State(app): S, h: HeaderMap, body: Bytes) -> Result<Json<Value>, Fail> {
     auth(&app, &h)?;
     tokio::task::spawn_blocking(move || {
@@ -331,9 +358,9 @@ async fn restore(State(app): S, h: HeaderMap, body: Bytes) -> Result<Json<Value>
     .map_err(fail)?
 }
 
-// ---------- SSH-Schlüssel für ssh-Checks ----------
+// ---------- SSH key for ssh checks ----------
 
-/// Öffentlicher Schlüssel des Benutzers, unter dem yasmon läuft (den nutzt auch ssh).
+/// Public key of the user yasmon runs as (ssh uses it too).
 fn public_key() -> Option<(std::path::PathBuf, String)> {
     let dir = std::env::home_dir()?.join(".ssh");
     ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"].iter().find_map(|f| {
@@ -354,12 +381,12 @@ async fn ssh_key(State(app): S, h: HeaderMap) -> Result<Json<Value>, Fail> {
     Ok(key_json())
 }
 
-/// Erzeugt ein ed25519-Schlüsselpaar ohne Passphrase – nie über einen vorhandenen Schlüssel hinweg.
+/// Creates an ed25519 key pair without a passphrase – never over an existing key.
 async fn create_ssh_key(State(app): S, h: HeaderMap) -> Result<Json<Value>, Fail> {
     auth(&app, &h)?;
     if public_key().is_none() {
-        let dir = std::env::home_dir().ok_or(bad("kein Home-Verzeichnis".into()))?.join(".ssh");
-        // ältere ssh-keygen-Versionen legen ~/.ssh nicht selbst an
+        let dir = std::env::home_dir().ok_or(bad("no home directory".into()))?.join(".ssh");
+        // older ssh-keygen versions do not create ~/.ssh themselves
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
             .create(&dir)
             .map_err(|e| bad(format!("{}: {e}", dir.display())))?;
@@ -378,20 +405,20 @@ async fn create_ssh_key(State(app): S, h: HeaderMap) -> Result<Json<Value>, Fail
     Ok(key_json())
 }
 
-// ---------- HTTPS-Zertifikat ----------
+// ---------- HTTPS certificate ----------
 
-/// Zertifikat für HTTPS: konfiguriert, oder selbstsigniert erzeugen und wiederverwenden
-/// (damit eine einmal bestätigte Browser-Ausnahme Neustarts überlebt).
+/// Certificate for HTTPS: configured, or create a self-signed one and reuse it
+/// (so a browser exception accepted once survives restarts).
 fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     use std::path::Path;
     match (&web.tls_cert, &web.tls_key) {
         (Some(c), Some(k)) => return Ok((c.into(), k.into())),
         (None, None) => {}
-        _ => return Err("tls_cert und tls_key nur zusammen angeben".into()),
+        _ => return Err("set tls_cert and tls_key together".into()),
     }
     let dir = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let (cert, key) = (dir.join("yasmon-cert.pem"), dir.join("yasmon-key.pem"));
-    // vorhandenes wiederverwenden, außer es läuft in < 30 Tagen ab
+    // reuse the existing one unless it expires within 30 days
     let days_left = std::fs::read(&cert).ok().and_then(|pem| {
         let (_, p) = x509_parser::pem::parse_x509_pem(&pem).ok()?;
         Some((p.parse_x509().ok()?.validity().not_after.timestamp() - crate::now() as i64) / 86400)
@@ -405,7 +432,7 @@ fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::P
     {
         names.push(h);
     }
-    // eigene LAN-IP: UDP-"connect" sendet nichts, legt aber die ausgehende Adresse fest
+    // own LAN IP: a UDP "connect" sends nothing but fixes the outgoing address
     if let Some(ip) = std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr()))
         .ok()
@@ -413,7 +440,7 @@ fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::P
     {
         names.push(ip);
     }
-    // 800 Tage: macOS/iOS lehnen TLS-Zertifikate > 825 Tage ab, auch selbst vertraute
+    // 800 days: macOS/iOS reject TLS certificates > 825 days, even self-trusted ones
     let mut params = rcgen::CertificateParams::new(names.clone()).map_err(|e| e.to_string())?;
     params.not_before = time::OffsetDateTime::now_utc() - time::Duration::days(1);
     params.not_after = time::OffsetDateTime::now_utc() + time::Duration::days(800);
@@ -427,11 +454,11 @@ fn tls_files(web: &WebCfg, db: &str) -> Result<(std::path::PathBuf, std::path::P
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600) // privater Schlüssel: nur für den yasmon-Benutzer lesbar
+            .mode(0o600) // private key: readable by the yasmon user only
             .open(&key)
             .map_err(|e| format!("{}: {e}", key.display()))?;
         f.write_all(ck.signing_key.serialize_pem().as_bytes()).map_err(|e| e.to_string())?;
     }
-    eprintln!("Selbstsigniertes Zertifikat erzeugt ({}): {}", names.join(", "), cert.display());
+    eprintln!("self-signed certificate created ({}): {}", names.join(", "), cert.display());
     Ok((cert, key))
 }

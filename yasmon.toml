@@ -1,14 +1,14 @@
-# Grundeinstellungen. Die Checks selbst werden unter /admin angelegt (gespeichert in der DB).
-# Relativ zum Arbeitsverzeichnis; als systemd-Dienst also /var/lib/yasmon/yasmon.db.
+# Base settings. The checks themselves are created under /admin (stored in the DB).
+# Relative to the working directory; as a systemd service that is /var/lib/yasmon/yasmon.db.
 db = "yasmon.db"
 
 [web]
 listen = "0.0.0.0:8080"
-# Schützt /admin (wie auth_token bei zigbee2mqtt). Ohne Token ist der Admin-Bereich gesperrt.
-# Erzeugen z. B. mit: openssl rand -hex 24 (das .deb-Paket setzt bei der Installation ein zufälliges)
+# Protects /admin (like auth_token in zigbee2mqtt). Without a token the admin area is locked.
+# Create one e.g. with: openssl rand -hex 24 (the .deb package sets a random one on install)
 # admin_token = ""
-# Zusätzlich HTTPS (nötig u. a. für Browser-Benachrichtigungen im LAN).
-# Ohne tls_cert/tls_key erzeugt yasmon ein selbstsigniertes Zertifikat (yasmon-cert.pem/yasmon-key.pem neben der DB).
+# Additional HTTPS (needed e.g. for browser notifications in the LAN).
+# Without tls_cert/tls_key yasmon creates a self-signed certificate (yasmon-cert.pem/yasmon-key.pem next to the DB).
 https_listen = "0.0.0.0:8443"
 # tls_cert = "/etc/ssl/yasmon/fullchain.pem"
 # tls_key  = "/etc/ssl/yasmon/privkey.pem"
@@ -16,6 +16,6 @@ https_listen = "0.0.0.0:8443"
 [defaults]
 interval = "60s"
 timeout = "10s"
-fail_after = 2          # erst nach 2 Fehlschlägen in Folge -> FAIL
+fail_after = 2          # FAIL only after 2 failures in a row
 
-# Benachrichtigungen (z. B. Teams-Webhook) werden unter /admin angelegt.
+# Notifications (e.g. a Teams webhook) are created under /admin.

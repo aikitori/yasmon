@@ -1,4 +1,4 @@
-# yasmon als systemd-Dienst. Installation: siehe README, Abschnitt "Run as a systemd service".
+# yasmon as a systemd service. Installation: see README, section "Run as a systemd service".
 [Unit]
 Description=yasmon – yet another status monitor
 Documentation=https://github.com/aikitori/yasmon
@@ -12,21 +12,21 @@ ExecStart=/usr/bin/yasmon /etc/yasmon/yasmon.toml
 Restart=on-failure
 RestartSec=5
 
-# /var/lib/yasmon gehört dem Dienst: Datenbank (db = "yasmon.db" ist relativ dazu) und
-# selbstsigniertes Zertifikat. Zugleich Home für ssh-Schlüssel.
+# /var/lib/yasmon belongs to the service: database (db = "yasmon.db" is relative to it) and
+# self-signed certificate. Also the home directory for ssh keys.
 StateDirectory=yasmon
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/yasmon
 
-# ping braucht CAP_NET_RAW, wenn net.ipv4.ping_group_range keine ICMP-Datagram-Sockets
-# erlaubt (z. B. Debian). NoNewPrivileges ignoriert die File-Capability von /usr/bin/ping.
+# ping needs CAP_NET_RAW when net.ipv4.ping_group_range allows no ICMP datagram sockets
+# (e.g. Debian). NoNewPrivileges ignores the file capability of /usr/bin/ping.
 AmbientCapabilities=CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_RAW
 
-# Absicherung.
+# Hardening.
 NoNewPrivileges=true
 ProtectSystem=strict
-# /home ist unsichtbar: script-Checks nach /opt oder /usr/local legen.
+# /home is invisible: put script checks under /opt or /usr/local.
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
@@ -35,8 +35,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-# Hinweis: Eigene script-Checks laufen mit denselben Einschränkungen. Brauchen sie
-# z. B. Schreibzugriff außerhalb von /var/lib/yasmon, ReadWritePaths= ergänzen.
+# Note: your own script checks run with the same restrictions. If they need e.g.
+# write access outside /var/lib/yasmon, add ReadWritePaths=.
 
 [Install]
 WantedBy=multi-user.target

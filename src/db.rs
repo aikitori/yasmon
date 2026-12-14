@@ -9,19 +9,19 @@ const MIN: i64 = 60;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
-/// Historie-Auflösung: Einträge älter als .0 werden zu Buckets der Größe .1 zusammengefasst.
-// ponytail: fest verdrahtet; in die TOML heben, wenn jemand andere Stufen braucht
+/// History resolution: entries older than .0 are merged into buckets of size .1.
+// ponytail: hard-wired; move to the TOML once someone needs other tiers
 const TIERS: [(i64, i64); 3] = [(2 * DAY, 10 * MIN), (30 * DAY, HOUR), (365 * DAY, DAY)];
-/// ±AROUND um jeden Zustandswechsel bleiben die Rohdaten erhalten – für AROUND_KEEP lang.
+/// ±AROUND around every state change the raw data is kept – for AROUND_KEEP.
 const AROUND: i64 = HOUR;
 const AROUND_KEEP: i64 = 30 * DAY;
-/// Stündlicher Lauf schaut nur so weit hinter die Altersgrenze (Überlappung = Puffer für verspätete Läufe).
-/// Wer länger als das gestoppt war, bekommt beim Start ohnehin einen vollen Lauf.
+/// The hourly run only looks this far behind the age limit (overlap = buffer for late runs).
+/// Anything stopped for longer gets a full run at startup anyway.
 const LOOKBACK: i64 = 6 * HOUR;
 
 pub struct Db(Mutex<Connection>);
 
-/// Welche gespeicherte Liste; der Tabellenname kommt nur von hier (kein SQL aus Eingaben).
+/// Which stored list; the table name only comes from here (no SQL from input).
 #[derive(Clone, Copy)]
 pub enum List {
     Monitors,
@@ -52,13 +52,13 @@ fn read_list(c: &Connection, list: List) -> Result<Vec<Value>, String> {
     rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())).collect()
 }
 
-/// Checks und Benachrichtigungen aus einer Sicherungsdatei; Fehler, wenn es keine yasmon-Datenbank ist.
+/// Checks and notifications from a backup file; an error if it is not a yasmon database.
 pub fn read_backup(path: &std::path::Path) -> Result<(Vec<Value>, Vec<Value>), String> {
-    let no = |e: rusqlite::Error| format!("keine yasmon-Sicherung: {e}");
+    let no = |e: rusqlite::Error| format!("not a yasmon backup: {e}");
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(no)?;
     c.query_row("SELECT count(*) FROM results", [], |_| Ok(())).map_err(no)?;
-    let monitors = read_list(&c, List::Monitors).map_err(|e| format!("keine yasmon-Sicherung: {e}"))?;
-    // sehr alte Sicherungen haben noch keine sinks-Tabelle
+    let monitors = read_list(&c, List::Monitors).map_err(|e| format!("not a yasmon backup: {e}"))?;
+    // very old backups have no sinks table yet
     let sinks = read_list(&c, List::Sinks).unwrap_or_default();
     Ok((monitors, sinks))
 }
@@ -77,7 +77,7 @@ impl Db {
                 pos INTEGER NOT NULL, name TEXT PRIMARY KEY, config TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS sinks (
                 pos INTEGER NOT NULL, name TEXT PRIMARY KEY, config TEXT NOT NULL);
-             -- ein Eintrag = ein Check (checks=1) oder ein zusammengefasster Bucket (checks>1)
+             -- one row = one check (checks=1) or a merged bucket (checks>1)
              CREATE TABLE IF NOT EXISTS results (
                 ts INTEGER NOT NULL, monitor TEXT NOT NULL, state TEXT NOT NULL, msg TEXT NOT NULL,
                 latency_ms REAL NOT NULL, checks INTEGER NOT NULL DEFAULT 1, changed INTEGER NOT NULL);
@@ -88,13 +88,13 @@ impl Db {
         Ok(Db(Mutex::new(c)))
     }
 
-    // ---------- Konfigurationslisten (Checks, Benachrichtigungen) ----------
+    // ---------- Config lists (checks, notifications) ----------
 
     pub fn load_list(&self, list: List) -> Result<Vec<Value>, String> {
         read_list(&self.0.lock().unwrap(), list)
     }
 
-    /// Ersetzt die komplette Liste in einer Transaktion.
+    /// Replaces the whole list in one transaction.
     pub fn save_list(&self, list: List, items: &[Value]) -> Result<(), String> {
         let table = list.table();
         let mut c = self.0.lock().unwrap();
@@ -110,17 +110,17 @@ impl Db {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    // ---------- Sicherung ----------
+    // ---------- Backup ----------
 
-    /// Konsistente Kopie der ganzen Datenbank, auch während Checks schreiben.
+    /// Consistent copy of the whole database, even while checks are writing.
     pub fn backup(&self, to: &std::path::Path) -> Result<(), String> {
-        let to = to.to_str().ok_or("Pfad ist kein UTF-8")?;
+        let to = to.to_str().ok_or("path is not UTF-8")?;
         self.0.lock().unwrap().execute("VACUUM INTO ?1", [to]).map(|_| ()).map_err(|e| e.to_string())
     }
 
-    /// Ersetzt den Verlauf durch den aus der Sicherung `from` (Checks/Benachrichtigungen: über App::set_*).
+    /// Replaces the history with the one from the backup `from` (checks/notifications: via App::set_*).
     pub fn restore_results(&self, from: &std::path::Path) -> Result<(), String> {
-        let from = from.to_str().ok_or("Pfad ist kein UTF-8")?;
+        let from = from.to_str().ok_or("path is not UTF-8")?;
         let mut c = self.0.lock().unwrap();
         c.execute("ATTACH ?1 AS up", [from]).map_err(|e| e.to_string())?;
         let copy = (|| {
@@ -138,11 +138,11 @@ impl Db {
         detach.map(|_| ()).map_err(|e| e.to_string())
     }
 
-    // ---------- Historie ----------
+    // ---------- History ----------
 
-    /// `changed`: Zustand hat sich mit diesem Check geändert (markiert Wechsel für Verlauf und Ausdünnung).
+    /// `changed`: the state changed with this check (marks changes for the history and thinning).
     pub fn record(&self, s: &Status, changed: bool) -> Result<(), String> {
-        // ponytail: synchroner Insert unter globalem Lock, µs-schnell; eigener Writer-Thread falls je zu langsam
+        // ponytail: synchronous insert under a global lock, takes µs; own writer thread if it ever gets too slow
         self.0
             .lock()
             .unwrap()
@@ -186,7 +186,7 @@ impl Db {
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
-    /// Verfügbarkeit in % seit `from` (nur OK/FAIL zählen, SKIPPED/UNKNOWN nicht).
+    /// Availability in % since `from` (only OK/FAIL count, SKIPPED/UNKNOWN do not).
     pub fn uptime(&self, from: i64) -> Result<HashMap<String, f64>, String> {
         let c = self.0.lock().unwrap();
         let mut st = c
@@ -199,14 +199,14 @@ impl Db {
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
-    /// Dünnt alte Einträge aus. Gleiche Zustände pro Bucket werden zusammengefasst (FAIL nie mit OK),
-    /// Rohdaten um Zustandswechsel bleiben AROUND_KEEP lang erhalten. Idempotent.
-    /// full=false: nur das Fenster, das seit dem letzten Lauf die Altersgrenze überschritten hat.
+    /// Thins out old entries. Equal states per bucket are merged (FAIL never with OK),
+    /// raw data around state changes is kept for AROUND_KEEP. Idempotent.
+    /// full=false: only the window that crossed the age limit since the last run.
     pub fn compact(&self, now: i64, full: bool) -> Result<(), String> {
         let mut c = self.0.lock().unwrap();
         let tx = c.transaction().map_err(|e| e.to_string())?;
         for (age, bucket) in TIERS {
-            // nur vollständige Buckets, sonst entstünden pro Lauf halbe Buckets an den Fenstergrenzen
+            // only complete buckets, otherwise every run would create half buckets at the window edges
             let hi = (now - age).div_euclid(bucket) * bucket;
             let lo = if full { i64::MIN / 2 } else { (now - age - LOOKBACK).div_euclid(bucket) * bucket };
             tx.execute_batch(&format!(
@@ -222,7 +222,7 @@ impl Db {
                  DELETE FROM results WHERE rowid IN (SELECT id FROM c JOIN g USING (monitor, b, state));
                  INSERT INTO results (ts, monitor, state, msg, latency_ms, checks, changed)
                    SELECT bts, monitor, state, msg, lat, n, ch FROM (
-                     -- MAX(ts) als einziges min/max-Aggregat -> msg stammt vom jüngsten Eintrag
+                     -- MAX(ts) as the only min/max aggregate -> msg comes from the newest row
                      SELECT c.b * {bucket} AS bts, monitor, state, MAX(c.ts), c.msg,
                             1.0 * SUM(c.latency_ms * c.checks) / SUM(c.checks) AS lat, SUM(c.checks) AS n,
                             SUM(c.changed) > 0 AS ch
@@ -243,8 +243,8 @@ mod tests {
     fn compact_thins_but_keeps_failures() {
         let db = Db::init(Connection::open_in_memory().unwrap()).unwrap();
         let now = 400 * DAY;
-        let fail_at = now - 10 * DAY; // 10 Tage her: 1h-Fenster muss roh bleiben
-        fill(&db, now, fail_at); // 40 Tage jede Minute ein Check, 30 min FAIL um fail_at
+        let fail_at = now - 10 * DAY; // 10 days ago: the 1 h window must stay raw
+        fill(&db, now, fail_at); // 40 days with a check every minute, 30 min FAIL at fail_at
         let q = |sql: &str| -> i64 { db.0.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
         let total = q("SELECT SUM(checks) FROM results");
         db.compact(now, true).unwrap();
@@ -252,27 +252,27 @@ mod tests {
 
         assert_eq!(q("SELECT SUM(checks) FROM results"), total, "keine Checks verloren");
         assert_eq!(q("SELECT SUM(checks) FROM results WHERE state = 'fail'"), 30, "FAIL nie mit OK vermischt");
-        // 2 T roh (2880) + 28 T à 144 (4032) + 10 T à 24 (240) + Rohfenster um den Wechsel (~151)
-        assert!((7200..7400).contains(&rows), "ausgedünnt: {rows} Zeilen statt {total}");
-        // letzte 2 Tage roh
+        // 2 d raw (2880) + 28 d × 144 (4032) + 10 d × 24 (240) + raw window around the change (~151)
+        assert!((7200..7400).contains(&rows), "thinned: {rows} rows instead of {total}");
+        // last 2 days raw
         assert_eq!(
             q(&format!("SELECT COUNT(*) FROM results WHERE ts >= {} AND checks = 1", now - 2 * DAY)),
             2 * 24 * 60
         );
-        // um den Wechsel herum roh (±1h)
+        // raw around the change (±1 h)
         let around = q(&format!(
             "SELECT COUNT(*) FROM results WHERE checks = 1 AND ts BETWEEN {} AND {}",
             fail_at - HOUR,
             fail_at + 30 * MIN + HOUR
         ));
         assert_eq!(around, 2 * 60 + 30 + 1);
-        // Älter als 30 Tage: Stundenbuckets
+        // older than 30 days: hourly buckets
         assert!(q(&format!("SELECT MIN(checks) FROM results WHERE ts < {}", now - 31 * DAY)) == 60);
         // idempotent
         db.compact(now, true).unwrap();
         assert_eq!(q("SELECT COUNT(*) FROM results"), rows);
 
-        // Stündliche inkrementelle Läufe über die ganze Zeit ergeben dasselbe wie ein voller Lauf
+        // hourly incremental runs over the whole time give the same as one full run
         let inc = Db::init(Connection::open_in_memory().unwrap()).unwrap();
         fill(&inc, now, fail_at);
         let mut t = now - 38 * DAY;
