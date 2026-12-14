@@ -60,10 +60,14 @@ pub enum Monitor {
         /// "user@host" or a host alias from ~/.ssh/config
         target: String,
         port: Option<u16>,
+        /// e.g. "bash" or "python3": runs on the target and gets the command on stdin; empty = login shell
+        interpreter: Option<String>,
         command: String,
     },
-    /// own script (via sh -c): exit 0 = OK, otherwise FAIL; first line of output = message
+    /// own script: exit 0 = OK, otherwise FAIL; first line of output = message
     Script {
+        /// e.g. "bash" or "python3 -u": gets the command on stdin; empty = sh -c
+        interpreter: Option<String>,
         command: String,
     },
 }
@@ -136,7 +140,7 @@ impl Monitor {
                 Err(format!("target '{target}' is invalid"))
             }
             Monitor::Ssh { command, .. } if command.trim().is_empty() => Err("command is empty".into()),
-            Monitor::Script { command } if command.trim().is_empty() => Err("command is empty".into()),
+            Monitor::Script { command, .. } if command.trim().is_empty() => Err("command is empty".into()),
             _ => Ok(()),
         }
     }
@@ -162,8 +166,10 @@ impl Monitor {
                 plain(mqtt(&key, topic.as_deref(), field.as_deref(), condition.as_deref(), *max_age, timeout).await)
             }
             Monitor::Systemd { unit } => plain(systemd(unit).await),
-            Monitor::Ssh { target, port, command } => plain(ssh(target, *port, command, timeout).await),
-            Monitor::Script { command } => plain(script(command).await),
+            Monitor::Ssh { target, port, interpreter, command } => {
+                plain(ssh(target, *port, interp(interpreter), command, timeout).await)
+            }
+            Monitor::Script { interpreter, command } => plain(script(interp(interpreter), command).await),
         }
     }
 }
@@ -445,25 +451,60 @@ fn systemd_state(out: &str) -> Result<String, String> {
     if get("ActiveState") == "active" { Ok(msg) } else { Err(msg) }
 }
 
-async fn script(command: &str) -> Result<String, String> {
-    run(Command::new("sh").args(["-c", command])).await
+/// Interpreter given and not blank.
+fn interp(i: &Option<String>) -> Option<&str> {
+    i.as_deref().map(str::trim).filter(|i| !i.is_empty())
+}
+
+async fn script(interpreter: Option<&str>, command: &str) -> Result<String, String> {
+    match interpreter {
+        // "python3 -u" -> program + arguments, the command goes to stdin
+        Some(i) => {
+            let mut parts = i.split_whitespace();
+            let mut cmd = Command::new(parts.next().unwrap_or_default());
+            run(cmd.args(parts), Some(command)).await
+        }
+        None => run(Command::new("sh").args(["-c", command]), None).await,
+    }
 }
 
 // ponytail: system ssh instead of an SSH library – uses ~/.ssh/config, keys and known_hosts of the yasmon user
-async fn ssh(target: &str, port: Option<u16>, command: &str, timeout: Duration) -> Result<String, String> {
+async fn ssh(
+    target: &str,
+    port: Option<u16>,
+    interpreter: Option<&str>,
+    command: &str,
+    timeout: Duration,
+) -> Result<String, String> {
     let mut cmd = Command::new("ssh");
     cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]) // never ask for a password
         .args(["-o", &format!("ConnectTimeout={}", timeout.as_secs().max(1))]);
     if let Some(p) = port {
         cmd.args(["-p", &p.to_string()]);
     }
-    run(cmd.args(["--", target, command])).await
+    match interpreter {
+        // the remote shell starts the interpreter, which reads the command from stdin
+        Some(i) => run(cmd.args(["--", target, i]), Some(command)).await,
+        None => run(cmd.args(["--", target, command]), None).await,
+    }
 }
 
 /// Runs a command: exit 0 = OK, otherwise FAIL; message = first output line (stdout, else stderr).
-async fn run(cmd: &mut Command) -> Result<String, String> {
+async fn run(cmd: &mut Command, input: Option<&str>) -> Result<String, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
-    let out = cmd.kill_on_drop(true).output().await.map_err(|e| format!("{program}: {e}"))?;
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    cmd.kill_on_drop(true).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        // write in the background so a chatty child cannot block on a full stdout; drop = EOF
+        let text = text.to_string();
+        tokio::spawn(async move {
+            let _ = pipe.write_all(text.as_bytes()).await;
+        });
+    }
+    let out = child.wait_with_output().await.map_err(|e| format!("{program}: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let msg = Some(first_line(&stdout)).filter(|s| !s.is_empty()).unwrap_or_else(|| first_line(&stderr));
@@ -534,5 +575,17 @@ mod tests {
         assert_eq!(extract(r#"{"l":[1,7]}"#, Some("l.1")).unwrap(), "7");
         assert!(extract(r#"{"a":1}"#, Some("b")).is_err());
         assert!(extract("nope", Some("a")).is_err());
+    }
+
+    #[tokio::test]
+    async fn interpreter() {
+        // without interpreter: sh -c, several lines, the last exit code counts
+        assert_eq!(script(None, "echo one\necho two").await, Ok("one".into()));
+        assert_eq!(script(None, "echo one\nfalse").await, Err("one".into()));
+        // with interpreter: the command arrives on stdin (cat echoes it)
+        assert_eq!(script(Some("cat"), "hello\n").await, Ok("hello".into()));
+        assert_eq!(script(Some("sh -s"), "echo $0 >/dev/null; exit 3").await, Err("exit status: 3".into()));
+        assert!(script(Some("no-such-interpreter"), "x").await.unwrap_err().contains("no-such-interpreter"));
+        assert_eq!(interp(&Some("  ".into())), None);
     }
 }

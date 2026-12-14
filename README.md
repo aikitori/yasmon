@@ -24,6 +24,7 @@ page and the configuration. The UI is in German.
 - `systemd` – a local unit is active
 - `ssh` – run a command on a remote host (key login only): exit code 0 = OK, first line of output = message
 - `script` – any shell command, same rules
+- Both take an optional interpreter such as `bash` or `python3`; it gets the (multi-line) command on stdin
 
 **Behaviour**
 - Dependencies: if a router is down, the checks behind it are skipped instead of alerting one by one

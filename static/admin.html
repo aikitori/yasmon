@@ -24,6 +24,9 @@
   .keybox code.pubkey { display: block; padding: .5rem .6rem; margin-bottom: .6rem; word-break: break-all; user-select: all; font-size: .78rem; }
   .grid textarea { font: .85rem ui-monospace, monospace; padding: .5rem .7rem; border: 1px solid var(--line);
                    border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
+  .grid .hint { grid-column: 2; margin: -.3rem 0 0; font-size: .8rem; }
+  .grid details.hint summary { font-size: .8rem; }
+  .grid pre.example { font-size: .78rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-x: auto; }
   .grid .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: .3rem 0; }
   .login { max-width: 420px; margin: 4rem auto; }
   .login form { display: flex; gap: .5rem; }
@@ -247,9 +250,36 @@ const TYPES = {
          ['max_age', 'dur', 'Max. age', 'e.g. 5m']],
   systemd: [['unit', 'text', 'Unit', 'nginx.service, backup.timer …']],
   ssh: [['target', 'text', 'Target', 'user@host or alias from ~/.ssh/config'], ['port', 'num', 'Port', '22'],
+        ['interpreter', 'text', 'Interpreter', 'empty = login shell; e.g. bash, python3'],
         ['command', 'text', 'Command', 'systemctl is-active nginx']],
-  script: [['command', 'text', 'Command (sh -c)', '/opt/checks/backup.sh']],
+  script: [['interpreter', 'text', 'Interpreter', 'empty = sh -c; e.g. bash, python3'],
+           ['command', 'text', 'Command', '/opt/checks/backup.sh']],
 };
+// explanation below the command field of ssh/script checks
+const HELP_SCRIPT = 'Without interpreter the command runs with sh -c. With an interpreter (bash, python3 -u, …) that program is '
+  + 'started and gets the command on stdin. Several lines run one after another. Exit code 0 = OK, anything else = FAIL '
+  + '(with sh/bash the last line decides; "set -e" in the first line stops at the first error). The first line of '
+  + 'output (stdout, else stderr) becomes the message.';
+const HELP_SSH = 'Runs on the target as its user, via ssh with yasmon\'s key. Without interpreter the login shell of the '
+  + 'target user runs the command; with an interpreter (bash, python3, …) it is started on the target and gets the command on '
+  + 'stdin, so it must be installed there. Exit code 0 = OK, anything else = FAIL (with sh/bash the last line decides; '
+  + '"set -e" stops at the first error). The first line of output becomes the message.';
+// example below the help text; "Use example" fills interpreter and command
+const EXAMPLE = `# ping several devices, FAIL if one of them does not answer
+failed=""
+for host in 192.168.1.10 192.168.1.20 printer.lan; do
+  ping -c 1 -W 2 "$host" >/dev/null 2>&1 || failed="$failed $host"
+done
+if [ -n "$failed" ]; then echo "no reply:$failed"; exit 1; fi
+echo "all devices reachable"`;
+function exampleBox(type) {
+  const d = el('details', 'hint');
+  const pre = el('pre', 'example', EXAMPLE);
+  d.append(el('summary', '', T(type === 'ssh' ? 'Example: ping several devices in the network of the target' : 'Example: ping several devices')),
+    el('p', 'muted', T('Interpreter: bash. Takes up to 2 s per device that does not answer – keep the timeout of the check above that.')),
+    pre, button(T('Use example'), '', () => { $('f_interpreter').value = 'bash'; $('f_command').value = EXAMPLE; }));
+  return d;
+}
 const fieldsOf = type => [COMMON[0], ...(TYPES[type] || []), ...COMMON.slice(1)];
 const findField = (type, key) => fieldsOf(type).find(f => f[0] === key);
 
@@ -292,8 +322,9 @@ const fromValue = (kind, v) => v === undefined ? '' : Array.isArray(v) ? v.join(
 // short description of the target for the table
 function target(m) {
   if (m.type === 'mqtt') return `${m.host}:${m.port || 1883}${m.topic ? ' · ' + m.topic : ''}${m.condition ? ' ' + m.condition : ''}`;
-  if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${m.command}`;
-  const t = m.url || m.host || m.unit || m.command || '';
+  const cmd = m.command && (m.interpreter ? `${m.interpreter}: ` : '') + m.command;
+  if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${cmd}`;
+  const t = m.url || m.host || m.unit || cmd || '';
   return m.port ? `${t}:${m.port}` : t;
 }
 
@@ -408,11 +439,16 @@ function buildFields(type, values) {
     const l = document.createElement('label'); l.textContent = T(label); l.htmlFor = 'f_' + key;
     if (key === 'notify') { g.append(l, chipInput(key, values.notify?.length === 0 ? ['none'] : values.notify, SUGGEST.notify, notifyHint())); continue; }
     if (kind === 'list') { g.append(l, chipInput(key, values[key], SUGGEST[key], T(ph))); continue; }
-    const i = document.createElement('input'); i.id = 'f_' + key; i.dataset.key = key; i.dataset.kind = kind;
-    if (kind === 'bool') { i.type = 'checkbox'; i.checked = !!values[key]; }
-    else { i.type = 'text'; i.placeholder = T(ph); i.value = fromValue(kind, values[key]); }
+    // commands may span several lines (sh runs them one after another)
+    const i = document.createElement(key === 'command' ? 'textarea' : 'input');
+    i.id = 'f_' + key; i.dataset.key = key; i.dataset.kind = kind;
+    if (key === 'command') { i.rows = 4; i.spellcheck = false; }
+    else i.type = kind === 'bool' ? 'checkbox' : 'text';
+    if (kind === 'bool') i.checked = !!values[key];
+    else { i.placeholder = T(ph); i.value = fromValue(kind, values[key]); }
     if (key === 'name') i.required = true;
     g.append(l, i);
+    if (key === 'command') g.append(el('p', 'hint muted', T(type === 'ssh' ? HELP_SSH : HELP_SCRIPT)), exampleBox(type));
   }
 }
 
@@ -475,7 +511,7 @@ function chipInput(key, initial, candidates, placeholder) {
 // lenient: keep values when switching the type, even if invalid
 function collect(lenient) {
   const m = { type: $('f_type').value };
-  for (const i of $('fields').querySelectorAll('input')) {
+  for (const i of $('fields').querySelectorAll('input, textarea')) {
     const { key, kind } = i.dataset;
     if (kind === 'chips') {
       const vals = [...i.closest('.chipbox').values, ...toValue('list', i.value) || []];
