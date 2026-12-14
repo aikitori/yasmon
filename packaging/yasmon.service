@@ -18,10 +18,15 @@ StateDirectory=yasmon
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/yasmon
 
-# Absicherung. ping läuft ohne Sonderrechte über ICMP-Datagram-Sockets
-# (net.ipv4.ping_group_range, bei systemd standardmäßig offen).
+# ping braucht CAP_NET_RAW, wenn net.ipv4.ping_group_range keine ICMP-Datagram-Sockets
+# erlaubt (z. B. Debian). NoNewPrivileges ignoriert die File-Capability von /usr/bin/ping.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+# Absicherung.
 NoNewPrivileges=true
 ProtectSystem=strict
+# /home ist unsichtbar: script-Checks nach /opt oder /usr/local legen.
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

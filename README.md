@@ -99,8 +99,8 @@ sudo -u yasmon ssh-keygen -t ed25519 -N "" -f /var/lib/yasmon/.ssh/id_ed25519
 sudo -u yasmon ssh admin@server1 true
 ```
 
-`ping` works without extra privileges through ICMP datagram sockets (`net.ipv4.ping_group_range`, open by default
-with systemd). Your own `script` checks run inside the same sandbox; add `ReadWritePaths=` if they need to write
+The service gets `CAP_NET_RAW` for `ping` and nothing else. Your own `script` checks run inside the same sandbox:
+`/home` is hidden, so put scripts under `/opt` or `/usr/local`, and add `ReadWritePaths=` if they need to write
 elsewhere.
 
 ## Configuration
