@@ -21,6 +21,8 @@
   .keybox { grid-column: 1 / -1; padding: .8rem 1rem; border: 1px dashed var(--line); border-radius: 8px; }
   .keybox p { margin: .2rem 0 .4rem; font-size: .85rem; }
   .keybox code.pubkey { display: block; padding: .5rem .6rem; margin-bottom: .6rem; word-break: break-all; user-select: all; font-size: .78rem; }
+  .grid textarea { font: .85rem ui-monospace, monospace; padding: .5rem .7rem; border: 1px solid var(--line);
+                   border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
   .grid .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: .3rem 0; }
   .login { max-width: 420px; margin: 4rem auto; }
   .login form { display: flex; gap: .5rem; }
@@ -138,8 +140,18 @@
           <label for="s_format">Format</label>
           <select id="s_format">
             <option value="teams">Microsoft Teams (Workflows)</option>
-            <option value="json">JSON – Status-Objekt (ntfy, Node-RED …)</option>
+            <option value="json">JSON / eigene Payload (Power Automate, ntfy, Node-RED …)</option>
           </select>
+          <label for="s_template" class="tpl">Payload (optional)</label>
+          <textarea id="s_template" class="tpl" rows="8" spellcheck="false"
+            placeholder='leer = Status-Objekt. Beispiel: {"text": "{icon} {name} ist {STATE}: {msg}"}'></textarea>
+          <p class="tpl muted" style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Platzhalter:
+            <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{zustand}</code> (fehlgeschlagen/erfolgreich) <code>{msg}</code>
+            <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code>
+            <code>{time}</code> <code>{since}</code> – Werte sind JSON-sicher. Ist das Ergebnis kein JSON,
+            geht es als Text raus (z. B. ntfy).</p>
+          <label for="s_headers">Header (optional)</label>
+          <textarea id="s_headers" rows="2" spellcheck="false" placeholder="Authorization: Bearer …&#10;eine Zeile je Header"></textarea>
           <label for="s_on">Senden bei</label>
           <select id="s_on">
             <option value="change">Zustandswechsel (FAIL und wieder OK)</option>
@@ -561,6 +573,9 @@ function openSink(s) {
   $('s_name').value = s?.name || '';
   $('s_url').value = s?.url || '';
   $('s_format').value = s?.format || 'teams';
+  $('s_template').value = s?.template || '';
+  $('s_headers').value = s?.headers || '';
+  tplVisible();
   $('s_on').value = s?.on || 'change';
   $('s_disabled').checked = !!s?.disabled;
   $('sinkEditor').hidden = false;
@@ -569,6 +584,8 @@ function openSink(s) {
 
 function sinkFromForm() {
   const s = { name: $('s_name').value.trim(), type: 'webhook', url: $('s_url').value.trim(), format: $('s_format').value, on: $('s_on').value };
+  if ($('s_format').value === 'json' && $('s_template').value.trim()) s.template = $('s_template').value;
+  if ($('s_headers').value.trim()) s.headers = $('s_headers').value.trim();
   if ($('s_disabled').checked) s.disabled = true;
   return s;
 }
@@ -629,6 +646,8 @@ showTab();
 $('newSinkBtn').onclick = () => openSink(null);
 $('cancelSinkBtn').onclick = () => $('sinkEditor').hidden = true;
 $('sinkForm').onsubmit = saveSink;
+const tplVisible = () => document.querySelectorAll('.tpl').forEach(e => e.hidden = $('s_format').value !== 'json');
+$('s_format').onchange = tplVisible;
 $('testSinkBtn').onclick = testSink;
 
 $('q').oninput = render;
