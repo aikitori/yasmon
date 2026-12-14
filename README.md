@@ -32,10 +32,12 @@ page and the configuration. The UI is in German.
 - Checks can be disabled without deleting them
 
 **Web UI**
-- Public, compact status page: failures first, search, 24 h availability, history per check with a timeline
+- Public, compact status page: failures first, sortable columns, search, 24 h availability, history per check with a timeline
   and a response-time chart, browser notifications on failure and recovery
 - Admin area protected by a token: create and edit checks in forms, tags as chips, name suggestions for
-  dependencies, mass import from CSV (`;` or `,`, Excel-friendly)
+  dependencies, sortable list, bulk edit (dependencies, tags, interval, … for many checks at once),
+  mass import from CSV (`;` or `,`, Excel-friendly)
+- Backup and restore of the whole database (checks, notifications, history) from the admin area
 - HTTP and HTTPS; without your own certificate yasmon creates a self-signed one and reuses it
 
 **History and alerts**
@@ -139,7 +141,8 @@ Room temperature;mqtt;192.0.2.10;;1883;home/+/temp;temp;> 18;;mqtt
 - The admin token protects everything that can run commands (`script`, `ssh`); keep it secret and prefer HTTPS.
 - Checks run as the user running yasmon. `ssh` checks use that user's keys, `~/.ssh/config` and `known_hosts`
   (new hosts are accepted on first contact).
-- The database contains webhook URLs, webhook headers and MQTT passwords – do not commit it.
+- The database contains webhook URLs, webhook headers and MQTT passwords – do not commit it. The same goes for
+  backups downloaded from the admin area.
 
 ## License
 

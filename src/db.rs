@@ -1,5 +1,5 @@
 use crate::Status;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -46,6 +46,23 @@ pub struct Row {
     changed: bool,
 }
 
+fn read_list(c: &Connection, list: List) -> Result<Vec<Value>, String> {
+    let mut st = c.prepare(&format!("SELECT config FROM {} ORDER BY pos", list.table())).map_err(|e| e.to_string())?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())).collect()
+}
+
+/// Checks und Benachrichtigungen aus einer Sicherungsdatei; Fehler, wenn es keine yasmon-Datenbank ist.
+pub fn read_backup(path: &std::path::Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let no = |e: rusqlite::Error| format!("keine yasmon-Sicherung: {e}");
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(no)?;
+    c.query_row("SELECT count(*) FROM results", [], |_| Ok(())).map_err(no)?;
+    let monitors = read_list(&c, List::Monitors).map_err(|e| format!("keine yasmon-Sicherung: {e}"))?;
+    // sehr alte Sicherungen haben noch keine sinks-Tabelle
+    let sinks = read_list(&c, List::Sinks).unwrap_or_default();
+    Ok((monitors, sinks))
+}
+
 impl Db {
     pub fn open(path: &str) -> Result<Self, String> {
         let c = Connection::open(path).map_err(|e| e.to_string())?;
@@ -74,11 +91,7 @@ impl Db {
     // ---------- Konfigurationslisten (Checks, Benachrichtigungen) ----------
 
     pub fn load_list(&self, list: List) -> Result<Vec<Value>, String> {
-        let c = self.0.lock().unwrap();
-        let mut st =
-            c.prepare(&format!("SELECT config FROM {} ORDER BY pos", list.table())).map_err(|e| e.to_string())?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-        rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())).collect()
+        read_list(&self.0.lock().unwrap(), list)
     }
 
     /// Ersetzt die komplette Liste in einer Transaktion.
@@ -95,6 +108,34 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
+    }
+
+    // ---------- Sicherung ----------
+
+    /// Konsistente Kopie der ganzen Datenbank, auch während Checks schreiben.
+    pub fn backup(&self, to: &std::path::Path) -> Result<(), String> {
+        let to = to.to_str().ok_or("Pfad ist kein UTF-8")?;
+        self.0.lock().unwrap().execute("VACUUM INTO ?1", [to]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Ersetzt den Verlauf durch den aus der Sicherung `from` (Checks/Benachrichtigungen: über App::set_*).
+    pub fn restore_results(&self, from: &std::path::Path) -> Result<(), String> {
+        let from = from.to_str().ok_or("Pfad ist kein UTF-8")?;
+        let mut c = self.0.lock().unwrap();
+        c.execute("ATTACH ?1 AS up", [from]).map_err(|e| e.to_string())?;
+        let copy = (|| {
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM main.results", [])?;
+            tx.execute(
+                "INSERT INTO main.results (ts, monitor, state, msg, latency_ms, checks, changed)
+                 SELECT ts, monitor, state, msg, latency_ms, checks, changed FROM up.results",
+                [],
+            )?;
+            tx.commit()
+        })();
+        let detach = c.execute("DETACH up", []);
+        copy.map_err(|e| e.to_string())?;
+        detach.map(|_| ()).map_err(|e| e.to_string())
     }
 
     // ---------- Historie ----------

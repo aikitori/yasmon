@@ -6,6 +6,7 @@
 <meta name="description" content="yasmon – Checks verwalten">
 <title>yasmon – Admin</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
   .grid { display: grid; grid-template-columns: 11rem 1fr; gap: .7rem 1rem; align-items: center; max-width: 720px; }
   .grid label { color: var(--muted); font-size: .9rem; font-weight: 500; }
@@ -74,6 +75,7 @@
   <nav class="tabs" aria-label="Bereich">
     <a href="#checks" id="tab-checks">Checks <span id="count" class="muted"></span></a>
     <a href="#sinks" id="tab-sinks">Benachrichtigungen <span id="sinkCount" class="muted"></span></a>
+    <a href="#backup" id="tab-backup">Sicherung</a>
   </nav>
   <section id="checks">
   <div class="toolbar">
@@ -110,7 +112,7 @@
 
   <div class="card">
     <table>
-      <thead><tr><th class="sel"><input type="checkbox" id="all" aria-label="Alle sichtbaren auswählen"></th><th>Name</th><th>Ziel</th><th>Intervall</th><th>Abhängig von</th><th></th></tr></thead>
+      <thead><tr><th class="sel"><input type="checkbox" id="all" aria-label="Alle sichtbaren auswählen"></th><th class="sortable">Name</th><th class="sortable">Ziel</th><th class="sortable">Intervall</th><th class="sortable">Abhängig von</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
@@ -175,6 +177,21 @@
       <tbody id="sinkRows"></tbody>
     </table>
   </div>
+  </section>
+  <section id="backup" hidden>
+  <div class="card"><div class="pad">
+    <h2>Sicherung herunterladen</h2>
+    <p class="muted">Die ganze Datenbank: Checks, Benachrichtigungen (mit Webhook-URLs, Headern, MQTT-Passwörtern) und Verlauf.
+      Sicher aufbewahren.</p>
+    <button type="button" class="primary" id="backupBtn">Sicherung herunterladen</button>
+  </div></div>
+  <div class="card" style="margin-top:1rem"><div class="pad">
+    <h2>Wiederherstellen</h2>
+    <p class="muted">Ersetzt <strong>alle</strong> Checks, Benachrichtigungen und den Verlauf durch die der Datei.
+      Die Datei wird vorher geprüft; ist sie ungültig, ändert sich nichts. Vorher am besten eine aktuelle Sicherung herunterladen.</p>
+    <button type="button" class="danger" onclick="document.getElementById('restoreFile').click()">Sicherung hochladen …</button>
+    <input id="restoreFile" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3" hidden aria-label="Sicherungsdatei">
+  </div></div>
   </section>
 </div>
 </main>
@@ -261,6 +278,16 @@ const button = (text, cls, onclick) => { const b = el('button', cls, text); b.ty
 function render() {
   const q = $('q').value.trim().toLowerCase();
   const shown = monitors.filter(m => !q || `${m.name} ${m.type} ${target(m)} ${(m.depends || []).join(' ')} ${(m.tags || []).join(' ')}`.toLowerCase().includes(q));
+  const ths = document.querySelectorAll('#checks th.sortable');
+  ths.forEach((th, i) => th.ariaSort = sortBy && sortBy[0] === i ? (sortBy[1] > 0 ? 'ascending' : 'descending') : null);
+  if (sortBy) {
+    const [col, dir] = sortBy, key = SORT_KEYS[col];
+    shown.sort((a, b) => {
+      const x = key(a), y = key(b);
+      if (x == null || y == null) return (x == null) - (y == null); // leere Werte immer ans Ende
+      return dir * (typeof x === 'string' ? natural(x, y) : x - y);
+    });
+  }
   $('count').textContent = q ? `${shown.length} von ${monitors.length}` : `(${monitors.length})`;
   $('rows').replaceChildren(...shown.map(m => {
     const tr = el('tr');
@@ -286,6 +313,21 @@ function render() {
   $('bulkCount').textContent = `${selected.size} ausgewählt:`;
   if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="6" class="empty">Noch keine Checks – „+ Neuer Check“ oder CSV importieren.</td></tr>';
 }
+
+// Sortierung: Klick = aufsteigend, nochmal = absteigend, drittes Mal = gespeicherte Reihenfolge
+const natural = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' });
+const seconds = d => { // "90s", "5m", "1h 30m" -> Sekunden
+  const u = { ms: .001, s: 1, sec: 1, m: 60, min: 60, h: 3600, d: 86400 };
+  return [...String(d).matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/g)].reduce((t, [, n, x]) => t + n * (u[x] ?? NaN), 0);
+};
+const SORT_KEYS = [m => m.name, m => target(m) || null, m => m.interval ? seconds(m.interval) : null,
+                   m => (m.depends || []).join(', ') || null];
+let sortBy = JSON.parse(localStorage.getItem('yasmon_admin_sort') || 'null');
+document.querySelectorAll('#checks th.sortable').forEach((th, i) => th.onclick = () => {
+  sortBy = sortBy?.[0] !== i ? [i, 1] : sortBy[1] > 0 ? [i, -1] : null;
+  localStorage.setItem('yasmon_admin_sort', JSON.stringify(sortBy));
+  render();
+});
 
 function openEditor(m) {
   editing = m ? m.name : null;
@@ -623,6 +665,35 @@ async function load() {
   render();
 }
 
+// ---------- Sicherung ----------
+
+async function downloadBackup() {
+  try {
+    const r = await fetch('api/backup', { headers: { 'Authorization': 'Bearer ' + token } });
+    if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+    if (!r.ok) throw new Error(await r.text());
+    const a = el('a');
+    a.href = URL.createObjectURL(await r.blob());
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    a.download = `yasmon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.db`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { show('Sicherung fehlgeschlagen: ' + e.message); }
+}
+
+async function restoreBackup() {
+  const file = $('restoreFile').files[0]; $('restoreFile').value = '';
+  if (!file || !confirm(`„${file.name}“ wiederherstellen?\n\nAlle Checks, Benachrichtigungen und der Verlauf werden ersetzt.`)) return;
+  try {
+    const r = await fetch('api/restore', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: file });
+    if (r.status === 401) { logout(); throw new Error('Token falsch'); }
+    if (!r.ok) throw new Error(await r.text());
+    const n = await r.json();
+    show(`Wiederhergestellt: ${n.monitors} Checks, ${n.sinks} Benachrichtigungen, Verlauf`, true);
+    await load();
+  } catch (e) { show('Wiederherstellen abgebrochen, nichts geändert:\n' + e.message); }
+}
+
 function logout() { token = ''; localStorage.removeItem('yasmon_token'); $('main').hidden = true; $('login').hidden = false; $('logoutBtn').hidden = true; }
 
 $('loginForm').onsubmit = async ev => {
@@ -638,8 +709,8 @@ $('csv').onchange = importCSV;
 $('logoutBtn').onclick = logout;
 // Reiter: #checks (Standard) oder #sinks
 function showTab() {
-  const tab = location.hash === '#sinks' ? 'sinks' : 'checks';
-  for (const t of ['checks', 'sinks']) { $(t).hidden = t !== tab; $('tab-' + t).classList.toggle('on', t === tab); }
+  const tab = ['#sinks', '#backup'].includes(location.hash) ? location.hash.slice(1) : 'checks';
+  for (const t of ['checks', 'sinks', 'backup']) { $(t).hidden = t !== tab; $('tab-' + t).classList.toggle('on', t === tab); }
 }
 window.onhashchange = showTab;
 showTab();
@@ -649,6 +720,8 @@ $('sinkForm').onsubmit = saveSink;
 const tplVisible = () => document.querySelectorAll('.tpl').forEach(e => e.hidden = $('s_format').value !== 'json');
 $('s_format').onchange = tplVisible;
 $('testSinkBtn').onclick = testSink;
+$('backupBtn').onclick = downloadBackup;
+$('restoreFile').onchange = restoreBackup;
 
 $('q').oninput = render;
 

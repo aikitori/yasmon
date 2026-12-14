@@ -1,6 +1,7 @@
 use crate::db::List;
 use crate::{App, WebCfg, die};
-use axum::extract::{Path, Query, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Html;
 use axum::routing::{get, post, put};
@@ -53,6 +54,15 @@ fn router(app: Arc<App>) -> Router {
             }),
         )
         .route(
+            "/favicon.svg",
+            get(|| async {
+                (
+                    [("content-type", "image/svg+xml"), ("cache-control", "public, max-age=86400")],
+                    include_str!("../static/favicon.svg"),
+                )
+            }),
+        )
+        .route(
             "/style.css",
             get(|| async { (NO_CACHE, [("content-type", "text/css")], include_str!("../static/style.css")) }),
         )
@@ -67,6 +77,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/sinks/test", post(test_sink))
         .route("/api/sinks/{name}", put(update_sink).delete(remove_sink))
         .route("/api/ssh-key", get(ssh_key).post(create_ssh_key))
+        .route("/api/backup", get(backup))
+        // ponytail: Datei liegt einmal im RAM; bei sehr großen Verläufen auf Streaming umstellen
+        .route("/api/restore", post(restore).layer(DefaultBodyLimit::max(1 << 30)))
         .with_state(app)
 }
 
@@ -261,6 +274,61 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
     };
     sink.deliver(&demo).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- Sicherung ----------
+
+/// Temporäre Datei, die beim Verlassen des Gültigkeitsbereichs gelöscht wird.
+struct TempFile(std::path::PathBuf);
+impl TempFile {
+    fn new(what: &str) -> Self {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        TempFile(std::env::temp_dir().join(format!("yasmon-{what}-{}-{n}.db", std::process::id())))
+    }
+}
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn fail(e: impl std::fmt::Display) -> Fail {
+    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+async fn backup(State(app): S, h: HeaderMap) -> Result<([(&'static str, &'static str); 1], Vec<u8>), Fail> {
+    auth(&app, &h)?;
+    let bytes = tokio::task::spawn_blocking(move || {
+        let tmp = TempFile::new("backup");
+        app.db.backup(&tmp.0)?;
+        std::fs::read(&tmp.0).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(fail)?
+    .map_err(fail)?;
+    Ok(([("content-type", "application/vnd.sqlite3")], bytes))
+}
+
+/// Ersetzt Checks, Benachrichtigungen und Verlauf durch die hochgeladene Sicherung.
+/// Erst wird alles gelesen und geprüft, dann ersetzt – eine ungültige Datei ändert nichts.
+async fn restore(State(app): S, h: HeaderMap, body: Bytes) -> Result<Json<Value>, Fail> {
+    auth(&app, &h)?;
+    tokio::task::spawn_blocking(move || {
+        let tmp = TempFile::new("restore");
+        std::fs::write(&tmp.0, &body).map_err(fail)?;
+        let (monitors, sinks) = crate::db::read_backup(&tmp.0).map_err(bad)?;
+        crate::parse_monitors(&monitors).map_err(bad)?;
+        crate::parse_sinks(&sinks).map_err(bad)?;
+        let _g = app.edit.lock().unwrap();
+        app.db.restore_results(&tmp.0).map_err(fail)?;
+        let counts = json!({ "monitors": monitors.len(), "sinks": sinks.len() });
+        app.set_monitors(monitors).map_err(fail)?;
+        app.set_sinks(sinks).map_err(fail)?;
+        *app.uptime_cache.lock().unwrap() = None;
+        Ok(Json(counts))
+    })
+    .await
+    .map_err(fail)?
 }
 
 // ---------- SSH-Schlüssel für ssh-Checks ----------
