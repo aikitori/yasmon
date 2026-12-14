@@ -38,11 +38,19 @@ pub async fn serve(app: Arc<App>, web: &WebCfg, db_path: &str) {
 
 const NO_CACHE: [(&str, &str); 1] = [("cache-control", "no-cache")];
 
+/// Admin page with version, commit and repository filled into the footer.
+static ADMIN_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    include_str!("../static/admin.html")
+        .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
+        .replace("{{COMMIT}}", env!("YASMON_COMMIT"))
+        .replace("{{REPO}}", env!("CARGO_PKG_REPOSITORY"))
+});
+
 fn router(app: Arc<App>) -> Router {
     Router::new()
         // no-cache: after an update the browser must never show the old page
         .route("/", get(|| async { (NO_CACHE, Html(include_str!("../static/index.html"))) }))
-        .route("/admin", get(|| async { (NO_CACHE, Html(include_str!("../static/admin.html"))) }))
+        .route("/admin", get(|| async { (NO_CACHE, Html(ADMIN_HTML.as_str())) }))
         // ECharts 6 (Apache-2.0) embedded: works without internet access
         .route(
             "/echarts.min.js",

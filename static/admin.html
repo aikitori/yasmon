@@ -47,6 +47,8 @@
   #bulkValue { flex: 1; min-width: 16rem; }
   td.sel, th.sel { width: 1.5rem; }
   details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  footer.foot { padding: 1.5rem 1rem; text-align: center; font-size: .8rem; }
+  footer.foot a { color: inherit; }
   details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
 </style>
 </head>
@@ -213,6 +215,9 @@
   </section>
 </div>
 </main>
+<footer class="foot muted">
+  yasmon {{VERSION}} · <a href="{{REPO}}/commit/{{COMMIT}}">{{COMMIT}}</a> · <a href="{{REPO}}">{{REPO}}</a>
+</footer>
 
 <script src="i18n.js"></script>
 <script>
