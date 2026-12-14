@@ -1,11 +1,12 @@
 # Grundeinstellungen. Die Checks selbst werden unter /admin angelegt (gespeichert in der DB).
+# Relativ zum Arbeitsverzeichnis; als systemd-Dienst also /var/lib/yasmon/yasmon.db.
 db = "yasmon.db"
 
 [web]
 listen = "0.0.0.0:8080"
 # Schützt /admin (wie auth_token bei zigbee2mqtt). Ohne Token ist der Admin-Bereich gesperrt.
-# Erzeugen z. B. mit: openssl rand -hex 24
-admin_token = "bitte-aendern"
+# Erzeugen z. B. mit: openssl rand -hex 24 (das .deb-Paket setzt bei der Installation ein zufälliges)
+# admin_token = ""
 # Zusätzlich HTTPS (nötig u. a. für Browser-Benachrichtigungen im LAN).
 # Ohne tls_cert/tls_key erzeugt yasmon ein selbstsigniertes Zertifikat (yasmon-cert.pem/yasmon-key.pem neben der DB).
 https_listen = "0.0.0.0:8443"

@@ -9,6 +9,24 @@ readme = "README.md"
 keywords = ["monitoring", "status", "mqtt", "uptime", "alerting"]
 categories = ["command-line-utilities", "network-programming"]
 
+[package.metadata.deb]
+maintainer = "aikitori <88290076+aikitori@users.noreply.github.com>"
+copyright = "2026, aikitori"
+license-file = ["LICENSE", "0"]
+extended-description = "Self-hosted status monitor with a web UI: ping, HTTP, TLS certificates, MQTT, systemd, SSH and script checks, SQLite history and webhook notifications (Microsoft Teams, JSON). Runs as the systemd service yasmon."
+section = "net"
+priority = "optional"
+depends = "$auto, adduser, iputils-ping"
+recommends = "openssh-client"
+assets = [
+    ["target/release/yasmon", "usr/bin/", "755"],
+    ["yasmon.toml", "etc/yasmon/yasmon.toml", "640"],
+    ["README.md", "usr/share/doc/yasmon/README.md", "644"],
+]
+conf-files = ["/etc/yasmon/yasmon.toml"]
+maintainer-scripts = "packaging/debian/"
+systemd-units = { unit-name = "yasmon", unit-scripts = "packaging/", enable = true, start = true }
+
 [dependencies]
 axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls"] }

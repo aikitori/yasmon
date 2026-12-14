@@ -44,17 +44,63 @@ page and the configuration. The UI is in German.
 - Notifications via webhook: Microsoft Teams (Workflows, Adaptive Card) or plain JSON (ntfy, Node-RED, …),
   with a "send test" button
 
-## Quick start
+## Installation
 
-Requires Linux with `ping`, plus `systemctl` and `ssh` if you use those checks.
+Requires Linux (x86_64 or arm64) with `ping`, plus `systemctl` and `ssh` if you use those checks.
+
+### Debian / Ubuntu package
+
+Download the `.deb` from the [latest release](https://github.com/aikitori/yasmon/releases/latest) and install it:
 
 ```sh
-cargo build --release
-cp yasmon.toml /etc/yasmon.toml        # set admin_token!
-./target/release/yasmon /etc/yasmon.toml
+sudo apt install ./yasmon_*.deb
+sudo grep admin_token /etc/yasmon/yasmon.toml    # generated on install
 ```
 
-Then open `http://localhost:8080/` for the status page and `http://localhost:8080/admin` to add checks.
+The package creates the system user `yasmon`, installs the config as `/etc/yasmon/yasmon.toml` (kept on
+upgrades), and enables and starts the systemd service. Open `http://<host>:8080/` for the status page and
+`http://<host>:8080/admin` to add checks. Data lives in `/var/lib/yasmon`. After editing the config:
+`sudo systemctl restart yasmon`.
+
+### Binary archive
+
+The release also has `.tar.gz` archives with the binary, the example config and the systemd unit. To try it in
+the foreground, set `admin_token` in `yasmon.toml` and run `./yasmon yasmon.toml`.
+
+To run it as a service, install the files the way the package does:
+
+```sh
+sudo useradd --system --home-dir /var/lib/yasmon --shell /usr/sbin/nologin yasmon
+sudo install -m 755 yasmon /usr/bin/
+sudo install -d /etc/yasmon
+sudo install -m 640 -g yasmon yasmon.toml /etc/yasmon/
+sudoedit /etc/yasmon/yasmon.toml      # set admin_token (openssl rand -hex 24)
+sudo install -m 644 packaging/yasmon.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now yasmon
+```
+
+### From source
+
+```sh
+cargo build --release      # target/release/yasmon
+cargo deb                  # Debian package, needs `cargo install cargo-deb`
+```
+
+### SSH checks under the service
+
+[`packaging/yasmon.service`](packaging/yasmon.service) runs yasmon with a hardened sandbox; `/var/lib/yasmon` is
+also the home directory of the service user. For `ssh` checks, create a key for it and connect once to check the
+host key:
+
+```sh
+sudo -u yasmon ssh-keygen -t ed25519 -N "" -f /var/lib/yasmon/.ssh/id_ed25519
+sudo -u yasmon ssh admin@server1 true
+```
+
+`ping` works without extra privileges through ICMP datagram sockets (`net.ipv4.ping_group_range`, open by default
+with systemd). Your own `script` checks run inside the same sandbox; add `ReadWritePaths=` if they need to write
+elsewhere.
 
 ## Configuration
 

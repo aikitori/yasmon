@@ -1,0 +1,37 @@
+# yasmon als systemd-Dienst. Installation: siehe README, Abschnitt "Run as a systemd service".
+[Unit]
+Description=yasmon – yet another status monitor
+Documentation=https://github.com/aikitori/yasmon
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=yasmon
+Group=yasmon
+ExecStart=/usr/bin/yasmon /etc/yasmon/yasmon.toml
+Restart=on-failure
+RestartSec=5
+
+# /var/lib/yasmon gehört dem Dienst: Datenbank (db = "yasmon.db" ist relativ dazu) und
+# selbstsigniertes Zertifikat. Zugleich Home für ssh-Schlüssel.
+StateDirectory=yasmon
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/yasmon
+
+# Absicherung. ping läuft ohne Sonderrechte über ICMP-Datagram-Sockets
+# (net.ipv4.ping_group_range, bei systemd standardmäßig offen).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# Hinweis: Eigene script-Checks laufen mit denselben Einschränkungen. Brauchen sie
+# z. B. Schreibzugriff außerhalb von /var/lib/yasmon, ReadWritePaths= ergänzen.
+
+[Install]
+WantedBy=multi-user.target

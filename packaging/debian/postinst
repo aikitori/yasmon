@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    getent passwd yasmon >/dev/null ||
+        adduser --system --group --home /var/lib/yasmon --no-create-home --shell /usr/sbin/nologin yasmon
+
+    # Konfig enthält das Admin-Token: nur root und der Dienst dürfen sie lesen
+    chgrp yasmon /etc/yasmon/yasmon.toml
+    chmod 640 /etc/yasmon/yasmon.toml
+
+    # Nie mit einem bekannten Token starten: ist keins gesetzt, ein zufälliges eintragen
+    if ! grep -q '^admin_token' /etc/yasmon/yasmon.toml; then
+        token=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+        sed -i "s|^# admin_token = .*|admin_token = \"$token\"|" /etc/yasmon/yasmon.toml
+        echo "yasmon: admin token generated, see admin_token in /etc/yasmon/yasmon.toml"
+    fi
+fi
+
+#DEBHELPER#
