@@ -156,7 +156,7 @@ async function render() {
     notifyChanges(monitors);
     const rows = [];
     // Key per column, in <thead> order; time columns by "how long ago".
-    // Ties: state (failures first), then the order from the admin area.
+    // Failed checks always stay on top, whatever the sorting. Ties: state, then the order from the admin area.
     const rank = { fail: 0, unknown: 1, skipped: 2, ok: 3 };
     const keys = [m => rank[m.state], m => m.name, m => m.kind, m => -m.since, m => m.failures,
                   m => uptime_24h[m.name], m => m.last_check && m.state !== 'fail' ? m.latency_ms : null, m => -m.last_check, m => m.msg];
@@ -168,7 +168,7 @@ async function render() {
     const q = document.getElementById('q').value.trim().toLowerCase();
     const tag = tagOf();
     const shown = monitors.map((m, i) => [m, i])
-      .sort(([a, i], [b, j]) => dir * cmp(keys[col](a), keys[col](b)) || rank[a.state] - rank[b.state] || i - j)
+      .sort(([a, i], [b, j]) => (b.state === 'fail') - (a.state === 'fail') || dir * cmp(keys[col](a), keys[col](b)) || rank[a.state] - rank[b.state] || i - j)
       .map(x => x[0])
       .filter(m => !tag || m.tags.includes(tag))
       .filter(m => !q || `${m.name} ${m.kind} ${m.msg} ${m.state} ${m.tags.join(' ')}`.toLowerCase().includes(q));
