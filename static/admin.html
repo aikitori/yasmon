@@ -7,6 +7,11 @@
 <title>yasmon – Admin</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<!-- installable as an app; no service worker on purpose: a cached status would be a wrong one -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181c24" media="(prefers-color-scheme: dark)">
 <style>
   .grid { display: grid; grid-template-columns: 11rem 1fr; gap: .7rem 1rem; align-items: center; max-width: 720px; }
   .grid label { color: var(--muted); font-size: .9rem; font-weight: 500; }

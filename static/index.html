@@ -7,6 +7,11 @@
 <title>yasmon</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<!-- installable as an app; no service worker on purpose: a cached status would be a wrong one -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181c24" media="(prefers-color-scheme: dark)">
 <style>
   table.st tr.detail td { background: var(--bg); padding: .8rem 1rem 1rem; cursor: default; white-space: normal; }
   .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
@@ -52,6 +57,40 @@
   .tags button.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
   .tags.filtering button:not(.on) { opacity: .45; }
   td .chip { margin-left: .35rem; cursor: pointer; border-radius: 3px; }
+  #menuBtn, .facts { display: none; }
+  /* phone: two-line list instead of the table; the hidden columns are in the opened row (.facts) */
+  @media (max-width: 700px) {
+    .top { flex-wrap: wrap; gap: .4rem .5rem; padding: .5rem .8rem; }
+    #menuBtn { display: block; order: 1; font-size: 1.2rem; line-height: 1; padding: .5rem .6rem; margin-left: auto; }
+    .top .spacer { display: none; }
+    .sum { font-size: .85rem; }
+    .top input { order: 2; flex: 1 0 60%; width: auto; font-size: 16px; } /* below 16px iOS zooms in */
+    #count { order: 3; } #count:empty { display: none; }
+    .top nav, #updated, #notifyBtn, #langBtn { order: 5; }
+    [hidden] { display: none !important; }
+    .top:not(.menu) :is(nav, #updated, #notifyBtn, #langBtn) { display: none; }
+    .top.menu::after { content: ""; order: 4; width: 100%; } /* line break before the menu */
+    .tags { flex-wrap: nowrap; overflow-x: auto; padding: .5rem .8rem; }
+    .tags button { flex: none; padding: .35rem .7rem; }
+    table.st, table.st tbody, table.st tr.detail, table.st tr.detail td, table.st td.empty { display: block; }
+    table.st thead { display: none; }
+    table.st td.empty { white-space: normal; }
+    table.st tr.row { display: grid; grid-template-columns: auto 1fr auto; gap: .15rem .6rem; align-items: center;
+                      min-height: 44px; padding: .5rem .8rem; border-bottom: 1px solid var(--line); border-left: 4px solid var(--idle); }
+    table.st tbody tr.row.ok:nth-child(n) { background: none; border-left-color: var(--ok); }
+    table.st tr.row.fail { border-left-color: var(--fail); } table.st tr.row.warn { border-left-color: #f0ad4e; }
+    table.st tr.row td { display: none; padding: 0; border: 0; }
+    table.st tr.row td:is(.s, .name) { display: block; }
+    table.st tr.row td.s { width: auto; padding: .1rem .45rem; border-radius: 4px; }
+    table.st tr.row td.name { font-size: .95rem; font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
+    td.name .chip { display: none; }
+    table.st tr.row:is(.ok, .unknown) td.dur, table.st tr.row:not(.ok, .unknown) td.since { display: block; color: var(--muted); }
+    table.st tr.row:not(.ok, .unknown) td.msg { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                      grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
+    .facts { display: grid; grid-template-columns: auto 1fr; gap: .15rem .8rem; margin: 0 0 .8rem; font-size: .88rem; }
+    .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .changes li { flex-wrap: wrap; gap: .2rem .6rem; } .changes li span:last-child { overflow-wrap: anywhere; min-width: 0; }
+  }
 </style>
 </head>
 <body>
@@ -63,6 +102,7 @@
   <span id="count" class="muted"></span>
   <input id="q" type="text" placeholder="Search…" aria-label="Filter checks">
   <span id="updated" class="muted"></span>
+  <button type="button" id="menuBtn" class="ghost" aria-label="Menu" aria-expanded="false">☰</button>
   <button type="button" id="notifyBtn" class="ghost" hidden></button>
   <button type="button" id="langBtn" class="ghost"></button>
 </header>
@@ -87,14 +127,17 @@ let prev = null; // last state per check, for notifications
 // Browser notification on FAIL and recovery – only while the tab is open.
 // ponytail: no web push (service worker + VAPID); only needed if alerts should arrive with the tab closed
 const nb = document.getElementById('notifyBtn');
+// Phones have no page notifications: new Notification() throws there, only web push would work
+const canNotify = 'Notification' in window && !/Android|iPhone|iPad/.test(navigator.userAgent);
+const notify = (title, opts) => { try { new Notification(title, opts); } catch (e) { console.warn(e); } };
 function notifyUi() {
-  if (!('Notification' in window)) return;
+  if (!canNotify) return;
   const perm = Notification.permission;
   nb.hidden = false;
   nb.disabled = perm === 'denied';
   nb.textContent = T(perm === 'denied' ? '🔕 Notifications blocked' : perm === 'granted' ? '🔔 Test notification' : '🔔 Enable notifications');
 }
-const testNotification = () => new Notification(T('yasmon test notification'),
+const testNotification = () => notify(T('yasmon test notification'),
   { body: T('If you can see this, browser notifications work.'), tag: 'yasmon-test' });
 nb.onclick = async () => {
   if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') return notifyUi();
@@ -105,11 +148,11 @@ notifyUi();
 
 function notifyChanges(monitors) {
   const now = Object.fromEntries(monitors.map(m => [m.name, m.state]));
-  if (prev && 'Notification' in window && Notification.permission === 'granted') {
+  if (prev && canNotify && Notification.permission === 'granted') {
     for (const m of monitors) {
       const was = prev[m.name];
       if (was && was !== m.state && (m.state === 'fail' || (was === 'fail' && m.state === 'ok'))) {
-        new Notification(T('yasmon: {name} is {state}', { name: m.name, state: m.state.toUpperCase() }), { body: m.msg, tag: 'yasmon-' + m.name });
+        notify(T('yasmon: {name} is {state}', { name: m.name, state: m.state.toUpperCase() }), { body: m.msg, tag: 'yasmon-' + m.name });
       }
     }
   }
@@ -185,18 +228,18 @@ async function render() {
       const state = shownState(m);
       const tr = el('tr', 'row ' + state);
       const msg = td(m.msg, 'msg'); msg.title = m.msg;
-      const name = td(m.name);
+      const name = td(m.name, 'name');
       for (const t of m.tags) {
         const c = el('span', 'chip', t);
         c.onclick = ev => { ev.stopPropagation(); setTag(t); };
         name.append(c);
       }
-      tr.append(td(state.toUpperCase(), 's ' + state), name, td(m.kind, 'k'), td(ago(m.since), 'num'),
+      tr.append(td(state.toUpperCase(), 's ' + state), name, td(m.kind, 'k'), td(ago(m.since), 'num since'),
                 td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
-                td(m.last_check && !(m.failures > 0) ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
+                td(m.last_check && !(m.failures > 0) ? fmtMs(m.latency_ms) : '–', 'num dur'), td(ago(m.last_check), 'num'), msg);
       tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
       rows.push(tr);
-      if (open === m.name) rows.push(await detail(m));
+      if (open === m.name) rows.push(await detail(m, uptime_24h[m.name]));
     }
     if (!monitors.length) {
       const tr = el('tr'); const c = td(); c.colSpan = 9; c.className = 'empty';
@@ -288,7 +331,7 @@ function drawChart(rows, from, to) {
   });
 }
 
-async function detail(m) {
+async function detail(m, uptime) {
   const name = m.name;
   const tr = el('tr', 'detail');
   const cell = td(); cell.colSpan = 9; tr.append(cell);
@@ -340,7 +383,12 @@ async function detail(m) {
     list.append(li);
   }
   if (!changes.length) list.append(el('li', 'muted', T('No state changes in this period')));
-  cell.append(bar, svg, axis);
+  // phone only: the columns that the list does not show there
+  const facts = el('dl', 'facts');
+  for (const [k, v] of [['Message', m.msg], ['Type', m.kind], ['Tags', m.tags.join(', ')], ['Since', ago(m.since)],
+                        ['Failures', m.failures], ['24 h', pct(uptime)], ['Checked', ago(m.last_check)]])
+    if (v) facts.append(el('dt', '', T(k)), el('dd', '', v));
+  cell.append(facts, bar, svg, axis);
   if (['ping', 'http', 'tcp'].includes(m.kind)) {
     if (!det || det.name !== name || det.hours !== hours) {
       det?.chart?.dispose();
@@ -354,6 +402,8 @@ async function detail(m) {
 }
 
 document.getElementById('q').oninput = load;
+document.getElementById('menuBtn').onclick = e =>
+  e.currentTarget.ariaExpanded = document.querySelector('.top').classList.toggle('menu');
 load();
 setInterval(load, 10000);
 </script>

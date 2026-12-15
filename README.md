@@ -35,6 +35,7 @@ page and the configuration. The UI is in German.
 **Web UI**
 - Public, compact status page: failures first, sortable columns, search, 24 h availability, history per check with a timeline
   and a response-time chart, browser notifications on failure and recovery
+- Phone layout, installable as an app (PWA); needs HTTPS with a certificate the phone trusts, not the self-signed one
 - Web UI in English or German (toggle in the header)
 - Admin area protected by a token: create and edit checks in forms, tags as chips, name suggestions for
   dependencies, sortable list, bulk edit (dependencies, tags, interval, … for many checks at once),

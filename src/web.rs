@@ -71,6 +71,25 @@ fn router(app: Arc<App>) -> Router {
             }),
         )
         .route(
+            "/manifest.webmanifest",
+            get(|| async {
+                (
+                    NO_CACHE,
+                    [("content-type", "application/manifest+json")],
+                    include_str!("../static/manifest.webmanifest"),
+                )
+            }),
+        )
+        .route(
+            "/icon-512.png",
+            get(|| async {
+                (
+                    [("content-type", "image/png"), ("cache-control", "public, max-age=86400")],
+                    include_bytes!("../static/icon-512.png").as_slice(),
+                )
+            }),
+        )
+        .route(
             "/i18n.js",
             get(|| async { (NO_CACHE, [("content-type", "text/javascript")], include_str!("../static/i18n.js")) }),
         )
