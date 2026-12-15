@@ -161,9 +161,9 @@ async function render() {
     notifyChanges(monitors);
     const rows = [];
     // Key per column, in <thead> order; time columns by "how long ago".
-    // FAIL, then WARN always stay on top, whatever the sorting. Ties: state, then the order from the admin area.
-    const rank = { fail: 0, warn: 1, unknown: 2, skipped: 3, ok: 4 };
-    const rankOf = m => rank[shownState(m)], top = m => Math.min(rankOf(m), 2);
+    // FAIL, WARN, then SKIPPED (a dependency is down) always stay on top, whatever the sorting. Ties: state, then the order from the admin area.
+    const rank = { fail: 0, warn: 1, skipped: 2, unknown: 3, ok: 4 };
+    const rankOf = m => rank[shownState(m)], top = m => Math.min(rankOf(m), 3);
     const keys = [rankOf, m => m.name, m => m.kind, m => -m.since, m => m.failures,
                   m => uptime_24h[m.name], m => m.last_check && !(m.failures > 0) ? m.latency_ms : null, m => -m.last_check, m => m.msg];
     const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
