@@ -204,7 +204,7 @@ async function render() {
     sum.className = 'sum ' + (!monitors.length ? 'unknown' : fails ? 'fail' : 'ok');
     sum.textContent = !monitors.length ? T('No checks yet')
       : fails ? T('✕ {n} of {m} failing', { n: fails, m: monitors.length }) : T('✓ All {n} OK', { n: monitors.length });
-    document.title = (fails ? `(${fails}) ` : '') + 'yasmon';
+    document.title = (!monitors.length ? '' : fails ? `${fails} FAILED – ` : 'OK – ') + 'yasmon';
     document.body.classList.toggle('has-fail', fails > 0);
     document.body.classList.toggle('all-ok', monitors.length > 0 && !fails);
     document.getElementById('updated').textContent = new Date().toLocaleTimeString();
@@ -212,6 +212,7 @@ async function render() {
     const sum = document.getElementById('summary');
     sum.className = 'sum fail';
     sum.textContent = T('! yasmon unreachable');
+    document.title = '! yasmon'; // do not leave a stale OK in the tab
   }
 }
 
