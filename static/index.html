@@ -35,6 +35,8 @@
   table.st tr.row:hover { background: var(--idle-bg); }
   td.s { font-weight: 700; font-size: .72rem; letter-spacing: .03em; text-align: center; width: 4.5rem; }
   td.s.ok { background: var(--ok-bg); color: var(--ok); } td.s.fail { background: var(--fail); color: #fff; }
+  td.s.warn { background: #f0ad4e; color: #1c1c1c; }
+  table.st tr.row.warn { background: color-mix(in srgb, #f0ad4e 18%, var(--card)) !important; }
   td.s.skipped, td.s.unknown { background: var(--idle-bg); color: var(--muted); }
   td.msg { max-width: none; width: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
   td.k { color: var(--muted); font-family: ui-monospace, monospace; font-size: .75rem; }
@@ -148,6 +150,9 @@ document.querySelectorAll('table.st th').forEach((th, i) => th.onclick = () => {
   load();
 });
 
+// What the row shows: "warn" = the last checks failed, but not often enough for FAIL yet (grace period)
+const shownState = m => m.state !== 'fail' && m.failures > 0 ? 'warn' : m.state;
+
 const fmtMs = v => v == null ? '–' : (v < 10 ? v.toFixed(2) : Math.round(v)) + ' ms';
 
 async function render() {
@@ -156,10 +161,11 @@ async function render() {
     notifyChanges(monitors);
     const rows = [];
     // Key per column, in <thead> order; time columns by "how long ago".
-    // Failed checks always stay on top, whatever the sorting. Ties: state, then the order from the admin area.
-    const rank = { fail: 0, unknown: 1, skipped: 2, ok: 3 };
-    const keys = [m => rank[m.state], m => m.name, m => m.kind, m => -m.since, m => m.failures,
-                  m => uptime_24h[m.name], m => m.last_check && m.state !== 'fail' ? m.latency_ms : null, m => -m.last_check, m => m.msg];
+    // FAIL, then WARN always stay on top, whatever the sorting. Ties: state, then the order from the admin area.
+    const rank = { fail: 0, warn: 1, unknown: 2, skipped: 3, ok: 4 };
+    const rankOf = m => rank[shownState(m)], top = m => Math.min(rankOf(m), 2);
+    const keys = [rankOf, m => m.name, m => m.kind, m => -m.since, m => m.failures,
+                  m => uptime_24h[m.name], m => m.last_check && !(m.failures > 0) ? m.latency_ms : null, m => -m.last_check, m => m.msg];
     const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
       : typeof a === 'string' ? a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' }) : (a > b) - (a < b);
     const [col, dir] = sortBy;
@@ -168,15 +174,16 @@ async function render() {
     const q = document.getElementById('q').value.trim().toLowerCase();
     const tag = tagOf();
     const shown = monitors.map((m, i) => [m, i])
-      .sort(([a, i], [b, j]) => (b.state === 'fail') - (a.state === 'fail') || dir * cmp(keys[col](a), keys[col](b)) || rank[a.state] - rank[b.state] || i - j)
+      .sort(([a, i], [b, j]) => top(a) - top(b) || dir * cmp(keys[col](a), keys[col](b)) || rankOf(a) - rankOf(b) || i - j)
       .map(x => x[0])
       .filter(m => !tag || m.tags.includes(tag))
-      .filter(m => !q || `${m.name} ${m.kind} ${m.msg} ${m.state} ${m.tags.join(' ')}`.toLowerCase().includes(q));
+      .filter(m => !q || `${m.name} ${m.kind} ${m.msg} ${shownState(m)} ${m.tags.join(' ')}`.toLowerCase().includes(q));
     document.getElementById('count').textContent = q || tag ? T('{n} of {m}', { n: shown.length, m: monitors.length }) : '';
     renderTags(monitors, tag);
     if (det) det.draw = null; // only draw if the open check is shown
     for (const m of shown) {
-      const tr = el('tr', 'row ' + m.state);
+      const state = shownState(m);
+      const tr = el('tr', 'row ' + state);
       const msg = td(m.msg, 'msg'); msg.title = m.msg;
       const name = td(m.name);
       for (const t of m.tags) {
@@ -184,9 +191,9 @@ async function render() {
         c.onclick = ev => { ev.stopPropagation(); setTag(t); };
         name.append(c);
       }
-      tr.append(td(m.state.toUpperCase(), 's ' + m.state), name, td(m.kind, 'k'), td(ago(m.since), 'num'),
+      tr.append(td(state.toUpperCase(), 's ' + state), name, td(m.kind, 'k'), td(ago(m.since), 'num'),
                 td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
-                td(m.last_check && m.state !== 'fail' ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
+                td(m.last_check && !(m.failures > 0) ? fmtMs(m.latency_ms) : '–', 'num'), td(ago(m.last_check), 'num'), msg);
       tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
       rows.push(tr);
       if (open === m.name) rows.push(await detail(m));
@@ -222,7 +229,8 @@ function renderTags(monitors, active) {
   for (const m of monitors) for (const t of m.tags) {
     const s = stats.get(t) || { n: 0, fail: 0, warn: 0 };
     s.n++;
-    if (m.state === 'fail') s.fail++; else if (m.failures > 0) s.warn++;
+    const state = shownState(m);
+    if (state === 'fail') s.fail++; else if (state === 'warn') s.warn++;
     stats.set(t, s);
   }
   const bar = document.getElementById('tags');
