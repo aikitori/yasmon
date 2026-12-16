@@ -46,6 +46,15 @@ pub struct Row {
     changed: bool,
 }
 
+/// Entry of the log: a check failed or recovered.
+#[derive(Serialize)]
+pub struct Event {
+    ts: i64,
+    monitor: String,
+    state: String,
+    msg: String,
+}
+
 fn read_list(c: &Connection, list: List) -> Result<Vec<Value>, String> {
     let mut st = c.prepare(&format!("SELECT config FROM {} ORDER BY pos", list.table())).map_err(|e| e.to_string())?;
     let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
@@ -82,7 +91,8 @@ impl Db {
                 ts INTEGER NOT NULL, monitor TEXT NOT NULL, state TEXT NOT NULL, msg TEXT NOT NULL,
                 latency_ms REAL NOT NULL, checks INTEGER NOT NULL DEFAULT 1, changed INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS results_monitor_ts ON results(monitor, ts);
-             CREATE INDEX IF NOT EXISTS results_ts ON results(ts);",
+             CREATE INDEX IF NOT EXISTS results_ts ON results(ts);
+             CREATE INDEX IF NOT EXISTS results_changed ON results(monitor, ts) WHERE changed = 1;",
         )
         .map_err(|e| e.to_string())?;
         Ok(Db(Mutex::new(c)))
@@ -186,6 +196,27 @@ impl Db {
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
+    /// The latest failures and recoveries of all checks, newest first.
+    /// Every restart records the first result as a change, and dependencies cause SKIPPED in between:
+    /// only a state other than the previous OK/FAIL of the same check counts, a first-ever OK does not.
+    pub fn log(&self, limit: i64) -> Result<Vec<Event>, String> {
+        let c = self.0.lock().unwrap();
+        // by state as well: a merged bucket has one ts for both, FAIL comes before its recovery
+        let mut st = c
+            .prepare(
+                "SELECT ts, monitor, state, msg FROM (
+                   SELECT ts, monitor, state, msg,
+                          LAG(state, 1, 'ok') OVER (PARTITION BY monitor ORDER BY ts, state) AS prev
+                   FROM results WHERE changed = 1 AND state IN ('ok', 'fail'))
+                 WHERE state <> prev ORDER BY ts DESC, state DESC, monitor LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([limit], |r| Ok(Event { ts: r.get(0)?, monitor: r.get(1)?, state: r.get(2)?, msg: r.get(3)? }))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
     /// Availability in % since `from` (only OK/FAIL count, SKIPPED/UNKNOWN do not).
     pub fn uptime(&self, from: i64) -> Result<HashMap<String, f64>, String> {
         let c = self.0.lock().unwrap();
@@ -283,6 +314,26 @@ mod tests {
         let qi = |sql: &str| -> i64 { inc.0.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(qi("SELECT COUNT(*) FROM results"), rows, "inkrementell = voll");
         assert_eq!(qi("SELECT SUM(checks) FROM results"), total);
+    }
+
+    #[test]
+    fn log_only_failures_and_recoveries() {
+        let db = Db::init(Connection::open_in_memory().unwrap()).unwrap();
+        let add = |ts: i64, monitor: &str, state: &str| {
+            let sql = "INSERT INTO results VALUES (?1, ?2, ?3, '', 1, 1, 1)";
+            db.0.lock().unwrap().execute(sql, params![ts, monitor, state]).unwrap();
+        };
+        // start, FAIL, skipped, still FAIL, recovery, restart
+        for (ts, state) in [(1, "ok"), (2, "fail"), (3, "skipped"), (4, "fail"), (6, "ok"), (7, "ok")] {
+            add(ts, "a", state);
+        }
+        add(5, "b", "fail"); // fails from the very first check
+        add(8, "b", "ok"); // merged bucket: same ts for both
+        add(8, "b", "fail");
+        let got: Vec<_> = db.log(10).unwrap().into_iter().map(|e| (e.ts, e.monitor + " " + &e.state)).collect();
+        let want = [(8, "b ok"), (6, "a ok"), (5, "b fail"), (2, "a fail")];
+        assert_eq!(got, want.map(|(ts, s)| (ts, s.to_string())));
+        assert_eq!(db.log(1).unwrap().len(), 1);
     }
 
     fn fill(db: &Db, now: i64, fail_at: i64) {

@@ -6,6 +6,11 @@ document.documentElement.lang = LANG;
 const DE = {
   "Search…": "Suchen…",
   "Filter checks": "Checks filtern",
+  "Filter log": "Log filtern",
+  "Time": "Zeit",
+  "No matches": "Keine Treffer",
+  "No failures yet": "Noch keine Ausfälle",
+  "Failures and recoveries of all checks, newest first (the latest 1000) · refreshes every 10 s": "Ausfälle und Wiederherstellungen aller Checks, neueste zuerst (die letzten 1000) · aktualisiert alle 10 s",
   "Type": "Typ",
   "Save": "Speichern",
   "Cancel": "Abbrechen",

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log – yasmon</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181c24" media="(prefers-color-scheme: dark)">
+<style>
+  main { max-width: none; padding: 0; }
+  .top { padding: .45rem 1rem; gap: 1rem; }
+  .top input { width: 14rem; }
+  table { font-size: .85rem; background: var(--card); }
+  th, td { padding: .3rem 1rem; white-space: nowrap; }
+  td.msg { max-width: none; width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .pill.fail::before { animation: none; } /* past events, nothing ongoing */
+  .foot { padding: .5rem 1rem; }
+  @media (max-width: 700px) {
+    .top { flex-wrap: wrap; gap: .4rem .5rem; padding: .5rem .8rem; }
+    .top .spacer { display: none; }
+    .top #langBtn { margin-left: auto; }
+    .top input { order: 2; flex: 1 0 60%; width: auto; font-size: 16px; } /* below 16px iOS zooms in */
+    table, tbody, td.empty { display: block; }
+    thead { display: none; }
+    tr.ev { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; align-items: center;
+            padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
+    tr.ev td { padding: 0; border: 0; }
+    tr.ev td:is(.name, .msg) { grid-column: 1 / -1; width: auto; white-space: normal; overflow-wrap: anywhere; }
+    td.name { font-size: .95rem; font-weight: 500; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">yasmon</div>
+  <nav><a href="./">Status</a><a href="log" class="active">Log</a><a href="admin">Admin</a></nav>
+  <div class="spacer"></div>
+  <input id="q" type="text" placeholder="Search…" aria-label="Filter log">
+  <button type="button" id="langBtn" class="ghost"></button>
+</header>
+<main>
+  <table>
+    <thead><tr><th>Time</th><th>Status</th><th>check</th><th>Message</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="4" class="empty">loading…</td></tr></tbody>
+  </table>
+  <p class="muted foot">Failures and recoveries of all checks, newest first (the latest 1000) · refreshes every 10 s</p>
+</main>
+<script src="i18n.js"></script>
+<script>
+const q = document.getElementById('q');
+const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; };
+let events = null; // null = not loaded or unreachable
+
+function show() {
+  const s = q.value.trim().toLowerCase();
+  const rows = (events || []).filter(e => `${e.monitor} ${e.state} ${e.msg}`.toLowerCase().includes(s)).map(e => {
+    const tr = el('tr', 'ev', ''), state = el('td', '', '');
+    state.append(el('span', 'pill ' + e.state, e.state.toUpperCase()));
+    tr.append(el('td', 'num', new Date(e.ts * 1000).toLocaleString()), state, el('td', 'name', e.monitor), el('td', 'msg', e.msg));
+    return tr;
+  });
+  if (!rows.length) {
+    const tr = el('tr', '', ''), c = el('td', 'empty', T(!events ? '! yasmon unreachable' : s ? 'No matches' : 'No failures yet'));
+    c.colSpan = 4; tr.append(c); rows.push(tr);
+  }
+  document.getElementById('rows').replaceChildren(...rows);
+}
+
+async function load() {
+  try {
+    const r = await fetch('api/log');
+    if (!r.ok) throw new Error(r.status);
+    events = await r.json();
+  } catch (e) { events = null; }
+  show();
+}
+q.oninput = () => { if (events) show(); };
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>

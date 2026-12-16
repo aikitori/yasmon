@@ -50,6 +50,7 @@ fn router(app: Arc<App>) -> Router {
     Router::new()
         // no-cache: after an update the browser must never show the old page
         .route("/", get(|| async { (NO_CACHE, Html(include_str!("../static/index.html"))) }))
+        .route("/log", get(|| async { (NO_CACHE, Html(include_str!("../static/log.html"))) }))
         .route("/admin", get(|| async { (NO_CACHE, Html(ADMIN_HTML.as_str())) }))
         // ECharts 6 (Apache-2.0) embedded: works without internet access
         .route(
@@ -100,6 +101,7 @@ fn router(app: Arc<App>) -> Router {
         // public
         .route("/api/status", get(status))
         .route("/api/history", get(history))
+        .route("/api/log", get(log))
         // admin (bearer token)
         .route("/api/monitors", get(list).post(create))
         .route("/api/monitors/import", post(import))
@@ -132,6 +134,10 @@ struct HistQ {
 async fn history(State(app): S, Query(q): Query<HistQ>) -> Result<Json<Vec<crate::db::Row>>, Fail> {
     let from = crate::now() as i64 - q.hours.unwrap_or(24).clamp(1, 24 * 400) * 3600;
     app.db.history(&q.monitor, from).map(Json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn log(State(app): S) -> Result<Json<Vec<crate::db::Event>>, Fail> {
+    app.db.log(1000).map(Json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 // ---------- Admin ----------

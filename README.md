@@ -44,6 +44,7 @@ page and the configuration. The UI is in German.
 - HTTP and HTTPS; without your own certificate yasmon creates a self-signed one and reuses it
 
 **History and alerts**
+- Log page with the failures and recoveries of all checks in chronological order
 - Every result is stored in SQLite. Older data is thinned out automatically (raw for 2 days, then 10-minute,
   hourly and daily buckets), but kept at full resolution around state changes and never mixes failures with OK
 - Notifications by email (SMTP with STARTTLS/TLS) or webhook: Microsoft Teams (Workflows, Adaptive Card),
