@@ -59,7 +59,14 @@ pub struct Event {
 fn read_list(c: &Connection, list: List) -> Result<Vec<Value>, String> {
     let mut st = c.prepare(&format!("SELECT config FROM {} ORDER BY pos", list.table())).map_err(|e| e.to_string())?;
     let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-    rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())).collect()
+    rows.map(|r| {
+        let mut v = serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if matches!(list, List::Sinks) {
+            crate::sinks::migrate(&mut v);
+        }
+        Ok(v)
+    })
+    .collect()
 }
 
 /// Checks and notifications from a backup file; an error if it is not a yasmon database.

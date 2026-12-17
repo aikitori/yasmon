@@ -18,4 +18,4 @@ interval = "60s"
 timeout = "10s"
 fail_after = 2          # FAIL only after 2 failures in a row
 
-# Notifications (e.g. a Teams webhook) are created under /admin.
+# Notifications (e.g. an ntfy webhook) are created under /admin.

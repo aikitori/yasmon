@@ -4,7 +4,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Duration;
 
 /// Notification (alerter/logger), maintained in the admin area, stored in the DB.
@@ -41,9 +41,7 @@ enum On {
 enum Kind {
     Webhook {
         url: String,
-        #[serde(default)]
-        format: Format,
-        /// json only: custom payload with placeholders {name}, {state} …; empty = status object
+        /// custom payload with placeholders {name}, {state} …; empty = status object
         template: Option<String>,
         /// custom HTTP headers, one "Name: Value" per line (e.g. Authorization)
         headers: Option<String>,
@@ -79,16 +77,6 @@ enum Security {
 const MAIL_SUBJECT: &str = "{icon} {name}: {STATE}";
 const MAIL_BODY: &str = "{name} is {STATE}\n\n{msg}\n\nType: {kind}\nTime: {time}\nTags: {tags}\n";
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-enum Format {
-    /// the status as JSON (ntfy, Gotify, Node-RED …)
-    #[default]
-    Json,
-    /// Microsoft Teams (Workflows webhook) as an Adaptive Card
-    Teams,
-}
-
 impl Sink {
     pub fn validate(&self) -> Result<(), String> {
         let err = |e: String| format!("'{}': {e}", self.name);
@@ -121,8 +109,8 @@ impl Sink {
 
     /// Sends right away – also used by "Send test" in the admin area.
     pub async fn deliver(&self, s: &Status) -> Result<(), String> {
-        let (url, format, template, headers) = match &self.kind {
-            Kind::Webhook { url, format, template, headers } => (url, format, template, headers),
+        let (url, template, headers) = match &self.kind {
+            Kind::Webhook { url, template, headers } => (url, template, headers),
             Kind::Email { host, port, security, username, password, from, to, template } => {
                 let body = template.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(MAIL_BODY);
                 let msg = mail(from, to, fill(MAIL_SUBJECT, s, false), fill(body, s, false))?;
@@ -143,10 +131,9 @@ impl Sink {
                 return t.build().send(msg).await.map(|_| ()).map_err(|e| crate::monitors::chain(&e));
             }
         };
-        let body = match (format, template.as_deref().filter(|t| !t.trim().is_empty())) {
-            (Format::Json, Some(t)) => fill(t, s, true),
-            (Format::Json, None) => serde_json::to_string(s).unwrap(),
-            (Format::Teams, _) => teams_card(s).to_string(),
+        let body = match template.as_deref().filter(|t| !t.trim().is_empty()) {
+            Some(t) => fill(t, s, true),
+            None => serde_json::to_string(s).unwrap(),
         };
         // a custom template may also be plain text (e.g. ntfy)
         let ctype =
@@ -215,7 +202,7 @@ fn placeholder(key: &str, s: &Status) -> Option<String> {
         "state" => s.state.as_str().into(),
         "STATE" => s.state.as_str().to_uppercase(),
         "icon" => icon(s.state).into(),
-        // German on purpose: carried over from the simplemonitor Teams cards
+        // German on purpose: carried over from simplemonitor
         "state_text" => match s.state {
             State::Fail => "fehlgeschlagen",
             State::Ok => "erfolgreich",
@@ -261,46 +248,40 @@ fn fill(tpl: &str, s: &Status, json: bool) -> String {
     out + rest
 }
 
-/// Teams workflows expect a "message" with an Adaptive Card. The time goes in as UTC,
-/// Teams shows it with DATE()/TIME() in the reader's local time.
-fn teams_card(s: &Status) -> Value {
-    let title_color = match s.state {
-        State::Fail => "attention",
-        State::Ok => "good",
-        _ => "default",
-    };
-    let icon = icon(s.state);
-    let iso = rfc3339(s.last_check);
-    let mut facts = vec![
-        json!({"title": "Status", "value": s.state.as_str().to_uppercase()}),
-        json!({"title": "Type", "value": s.kind}),
-        json!({"title": "Time", "value": format!("{{{{DATE({iso}, SHORT)}}}} {{{{TIME({iso})}}}}")}),
-    ];
-    if !s.tags.is_empty() {
-        facts.push(json!({"title": "Tags", "value": s.tags.join(", ")}));
+/// Notifications saved with the former `format: "teams"` keep working: the card becomes a template.
+pub fn migrate(v: &mut Value) {
+    let Some(o) = v.as_object_mut() else { return };
+    if o.remove("format").is_some_and(|f| f == "teams") {
+        o.insert("template".into(), TEAMS_TEMPLATE.into());
     }
-    json!({
-        "type": "message",
-        "attachments": [{
-            "contentType": "application/vnd.microsoft.card.adaptive",
-            "content": {
-                "type": "AdaptiveCard",
-                "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-                "version": "1.4",
-                "body": [
-                    {"type": "TextBlock", "size": "Medium", "weight": "Bolder", "wrap": true, "color": title_color,
-                     "text": format!("{icon} {} is {}", s.name, s.state.as_str().to_uppercase())},
-                    {"type": "TextBlock", "wrap": true, "text": s.msg},
-                    {"type": "FactSet", "facts": facts}
-                ]
-            }
-        }]
-    })
 }
+
+const TEAMS_TEMPLATE: &str = r#"{
+  "type": "message",
+  "attachments": [{
+    "contentType": "application/vnd.microsoft.card.adaptive",
+    "content": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.4",
+      "body": [
+        {"type": "TextBlock", "size": "Medium", "weight": "Bolder", "wrap": true, "text": "{icon} {name} is {STATE}"},
+        {"type": "TextBlock", "wrap": true, "text": "{msg}"},
+        {"type": "FactSet", "facts": [
+          {"title": "Status", "value": "{STATE}"},
+          {"title": "Type", "value": "{kind}"},
+          {"title": "Time", "value": "{{DATE({time}, SHORT)}} {{TIME({time})}}"},
+          {"title": "Tags", "value": "{tags}"}
+        ]}
+      ]
+    }
+  }]
+}"#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn status() -> Status {
         Status {
@@ -357,15 +338,20 @@ mod tests {
     }
 
     #[test]
-    fn teams_payload() {
-        let v = teams_card(&status());
-        let body = &v["attachments"][0]["content"]["body"];
-        assert_eq!(v["type"], "message");
-        assert_eq!(body[0]["color"], "attention");
-        assert!(body[0]["text"].as_str().unwrap().contains("0815 Lager"));
+    fn teams_migration() {
+        let mut v = json!({"name": "t", "type": "webhook", "url": "https://example.com", "format": "teams"});
+        migrate(&mut v);
+        assert!(v.get("format").is_none());
+        let card: Value = serde_json::from_str(&fill(v["template"].as_str().unwrap(), &status(), true)).unwrap();
+        let body = &card["attachments"][0]["content"]["body"];
+        assert_eq!(body[0]["text"], "❌ 0815 Lager – \"Router\" is FAIL");
         assert_eq!(
             body[2]["facts"][2]["value"],
             "{{DATE(2026-12-14T08:00:00Z, SHORT)}} {{TIME(2026-12-14T08:00:00Z)}}"
         );
+        // json was the other format: only the field goes away
+        let mut v = json!({"name": "j", "format": "json", "template": "{msg}"});
+        migrate(&mut v);
+        assert_eq!(v, json!({"name": "j", "template": "{msg}"}));
     }
 }

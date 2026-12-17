@@ -146,7 +146,7 @@
       <form id="sinkForm">
         <div class="grid">
           <label for="s_name">Name</label>
-          <input id="s_name" type="text" required placeholder="e.g. Teams IT">
+          <input id="s_name" type="text" required placeholder="e.g. ntfy IT">
           <label for="s_type">Type</label>
           <select id="s_type">
             <option value="webhook">Webhook</option>
@@ -154,11 +154,6 @@
           </select>
           <label for="s_url" class="wh">Webhook URL</label>
           <input id="s_url" class="wh" type="text" placeholder="https://…">
-          <label for="s_format" class="wh">Format</label>
-          <select id="s_format" class="wh">
-            <option value="teams">Microsoft Teams (Workflows)</option>
-            <option value="json">JSON / custom payload (Power Automate, ntfy, Node-RED …)</option>
-          </select>
           <label for="s_host" class="em">SMTP server</label>
           <input id="s_host" class="em" type="text" placeholder="smtp.example.com">
           <label for="s_security" class="em">Security</label>
@@ -177,9 +172,12 @@
           <input id="s_from" class="em" type="text" placeholder="yasmon &lt;yasmon@example.com&gt;">
           <label for="s_to" class="em">To</label>
           <input id="s_to" class="em" type="text" placeholder="ops@example.com, …">
-          <label for="s_template" class="tpl">Template (optional)</label>
-          <textarea id="s_template" class="tpl" rows="8" spellcheck="false"></textarea>
-          <p class="tpl muted" data-i18n-html style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Placeholders: <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{state_text}</code> (German: fehlgeschlagen/erfolgreich) <code>{msg}</code> <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code> <code>{time}</code> <code>{since}</code> – in webhook payloads values are JSON-escaped; a result that is not JSON is sent as text (e.g. ntfy).</p>
+          <label for="s_preset" class="wh">Insert template</label>
+          <select id="s_preset" class="wh"></select>
+          <p id="s_presetHint" class="wh muted" style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem" hidden></p>
+          <label for="s_template">JSON / text (optional)</label>
+          <textarea id="s_template" rows="8" spellcheck="false"></textarea>
+          <p class="muted" data-i18n-html style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Placeholders: <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{state_text}</code> (German: fehlgeschlagen/erfolgreich) <code>{msg}</code> <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code> <code>{time}</code> <code>{since}</code> – in webhook payloads values are JSON-escaped; a result that is not JSON is sent as text (e.g. ntfy).</p>
           <label for="s_headers" class="wh">Headers (optional)</label>
           <textarea id="s_headers" class="wh" rows="2" spellcheck="false" placeholder="Authorization: Bearer …&#10;one header per line"></textarea>
           <label for="s_on">Send on</label>
@@ -203,7 +201,7 @@
 
   <div class="card">
     <table>
-      <thead><tr><th>Name</th><th>Format</th><th>Target</th><th>Send on</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th><th>Target</th><th>Send on</th><th></th></tr></thead>
       <tbody id="sinkRows"></tbody>
     </table>
   </div>
@@ -696,7 +694,35 @@ async function importCSV() {
 
 let sinks = [];
 let editingSink = null; // name of the notification being edited, null = new
-const FORMATS = { teams: 'Microsoft Teams', json: 'JSON' };
+// webhook templates: [name, JSON for the template field, hint]; another service = another line
+const PRESETS = [
+  ['ntfy', `{
+  "topic": "your-topic",
+  "title": "{icon} {name}: {STATE}",
+  "message": "{msg}",
+  "tags": ["{kind}"],
+  "priority": 4
+}`, 'ntfy: the webhook URL is the server without the topic, e.g. https://ntfy.sh – enter your topic in the JSON. Access token: header "Authorization: Bearer tk_…".'],
+  ['Gotify', `{
+  "title": "{icon} {name}: {STATE}",
+  "message": "{msg}",
+  "priority": 5
+}`, 'Gotify: the webhook URL is https://<server>/message, the app token goes into the header "X-Gotify-Key: …".'],
+  ['Discord', `{
+  "content": "{icon} **{name}** is {STATE}: {msg}"
+}`, ''],
+  ['Slack / Mattermost', `{
+  "text": "{icon} {name} is {STATE}: {msg}"
+}`, ''],
+];
+function insertPreset() {
+  const p = PRESETS[$('s_preset').value], t = $('s_template');
+  const own = t.value.trim() && !PRESETS.some(x => x[1] === t.value);
+  if (p && own && !confirm(T('Replace the current template?'))) { $('s_preset').value = ''; return; }
+  if (p) t.value = p[1];
+  $('s_presetHint').textContent = p ? T(p[2]) : '';
+  $('s_presetHint').hidden = !p?.[2];
+}
 
 function renderSinks() {
   $('sinkCount').textContent = `(${sinks.length})`;
@@ -707,16 +733,16 @@ function renderSinks() {
     name.append(el('strong', '', s.name));
     if (s.default !== false) name.append(' ', el('span', 'chip', T('default')));
     if (s.disabled) name.append(' ', el('span', 'tag', T('disabled')));
-    // host only: Teams URLs contain a secret (sig=…)
+    // host only: webhook URLs often contain a secret
     const host = s.type === 'email' ? s.to : (() => { try { return new URL(s.url).host; } catch { return s.url; } })();
     const actions = el('td', 'actions');
     actions.append(button(T('Edit'), 'ghost', () => openSink(s)), ' ', button(T('Delete'), 'danger ghost', () => delSink(s.name)));
-    tr.append(name, el('td', 'muted', s.type === 'email' ? T('Email') : FORMATS[s.format || 'json']), el('td', 'target', host),
+    tr.append(name, el('td', 'muted', s.type === 'email' ? T('Email') : 'Webhook'), el('td', 'target', host),
               el('td', 'muted', T(s.on === 'every' ? 'every check' : 'state change')), actions);
     return tr;
   }));
   if (!sinks.length) $('sinkRows').innerHTML = '<tr><td colspan="5" class="empty"></td></tr>';
-  if (!sinks.length) $('sinkRows').querySelector('td').textContent = T('No notifications yet – add a Teams webhook, for example.');
+  if (!sinks.length) $('sinkRows').querySelector('td').textContent = T('No notifications yet – add an ntfy webhook, for example.');
 }
 
 function openSink(s) {
@@ -725,7 +751,6 @@ function openSink(s) {
   $('s_name').value = s?.name || '';
   $('s_type').value = s?.type || 'webhook';
   $('s_url').value = s?.url || '';
-  $('s_format').value = s?.format || 'teams';
   $('s_template').value = s?.template || '';
   $('s_headers').value = s?.headers || '';
   $('s_host').value = s?.host || '';
@@ -752,10 +777,10 @@ function sinkFromForm() {
     if (v('s_user')) s.username = v('s_user');
     if ($('s_pass').value) s.password = $('s_pass').value;
   } else {
-    Object.assign(s, { url: v('s_url'), format: v('s_format') });
+    Object.assign(s, { url: v('s_url') });
     if (v('s_headers')) s.headers = v('s_headers');
   }
-  if (!$('s_template').hidden && v('s_template')) s.template = $('s_template').value;
+  if (v('s_template')) s.template = $('s_template').value;
   if ($('s_disabled').checked) s.disabled = true;
   return s;
 }
@@ -845,19 +870,21 @@ showTab();
 $('newSinkBtn').onclick = () => openSink(null);
 $('cancelSinkBtn').onclick = () => $('sinkEditor').hidden = true;
 $('sinkForm').onsubmit = saveSink;
-// show the fields of the chosen type; the template is for JSON webhooks and email
+// show the fields of the chosen type
 function sinkVisible() {
   const email = $('s_type').value === 'email';
   document.querySelectorAll('#sinkForm .wh').forEach(e => e.hidden = email);
   document.querySelectorAll('#sinkForm .em').forEach(e => e.hidden = !email);
-  document.querySelectorAll('#sinkForm .tpl').forEach(e => e.hidden = !email && $('s_format').value !== 'json');
+  $('s_preset').value = '';
+  insertPreset(); // nothing chosen: hides the hint
   for (const id of ['s_host', 's_from', 's_to']) $(id).required = email;
   $('s_url').required = !email;
   $('s_template').placeholder = email ? T('empty = standard mail text')
     : T('empty = status object. Example: {"text": "{icon} {name} is {STATE}: {msg}"}');
 }
 $('s_type').onchange = sinkVisible;
-$('s_format').onchange = sinkVisible;
+$('s_preset').replaceChildren(new Option(T('– choose –'), ''), ...PRESETS.map((p, i) => new Option(p[0], i)));
+$('s_preset').onchange = insertPreset;
 $('testSinkBtn').onclick = testSink;
 $('backupBtn').onclick = downloadBackup;
 $('restoreFile').onchange = restoreBackup;
