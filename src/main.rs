@@ -109,6 +109,10 @@ pub fn parse_monitors(list: &[Value]) -> Result<Vec<MonitorCfg>, String> {
             return Err(format!("'{}': dependency '{d}' does not exist", m.name));
         }
     }
+    let mut tokens = HashSet::new();
+    if let Some(m) = out.iter().find(|m| m.check.push_token().is_some_and(|t| !tokens.insert(t))) {
+        return Err(format!("'{}': another check already uses this push token", m.name));
+    }
     // ponytail: O(n²) cycle search, fine for hundreds of checks
     let mut done: HashSet<&str> = HashSet::new();
     loop {
@@ -184,7 +188,7 @@ pub struct Status {
     pub tags: Vec<String>,
 }
 
-enum Outcome {
+pub enum Outcome {
     Ok(String),
     Fail(String),
     Skipped(String),
@@ -226,6 +230,8 @@ type Shared = Arc<RwLock<Vec<Status>>>;
 struct Live {
     status: Shared,
     tasks: Vec<JoinHandle<()>>,
+    /// tokens accepted by /push (also of disabled checks: the sender should not get errors)
+    push_tokens: HashSet<String>,
 }
 
 pub fn now() -> u64 {
@@ -258,6 +264,14 @@ impl App {
         self.live.read().unwrap().status.read().unwrap().clone()
     }
 
+    /// Stores a call of /push/<token>; false = unknown token. The check itself picks it up on its next run.
+    pub fn push(&self, token: &str, state: monitors::PushState, msg: &str) -> Result<bool, String> {
+        if !self.live.read().unwrap().push_tokens.contains(token) {
+            return Ok(false);
+        }
+        self.db.save_push(token, &monitors::Push { ts: now(), state, msg: msg.into() }).map(|_| true)
+    }
+
     /// Validates, stores and restarts the checks. On error everything stays as it was.
     pub fn set_monitors(self: &Arc<Self>, list: Vec<Value>) -> Result<(), String> {
         let cfgs = parse_monitors(&list)?;
@@ -275,6 +289,11 @@ impl App {
     }
 
     fn start(self: &Arc<Self>, cfgs: Vec<MonitorCfg>) {
+        let push_tokens: HashSet<String> =
+            cfgs.iter().filter_map(|m| m.check.push_token()).map(str::to_string).collect();
+        if let Err(e) = self.db.retain_pushes(&push_tokens) {
+            eprintln!("db (push): {e}");
+        }
         // a dependency on a disabled check counts as "not down"
         let cfgs: Vec<_> = cfgs.into_iter().filter(|m| !m.disabled).collect();
         let old = self.status();
@@ -310,7 +329,7 @@ impl App {
         for t in live.tasks.drain(..) {
             t.abort();
         }
-        *live = Live { status: shared, tasks };
+        *live = Live { status: shared, tasks, push_tokens };
     }
 }
 
@@ -336,9 +355,13 @@ async fn run(idx: usize, m: MonitorCfg, delay: Duration, state: Shared, app: Arc
         tick.tick().await;
         let down_dep = down_dependency(&m.depends, &state.read().unwrap());
         let t0 = Instant::now();
-        let (outcome, measured_ms) = match down_dep {
-            Some(dep) => (Outcome::Skipped(format!("skipped: '{dep}' is down")), None),
-            None => match tokio::time::timeout(timeout, m.check.check(timeout)).await {
+        let (outcome, measured_ms) = match (down_dep, &m.check) {
+            (Some(dep), _) => (Outcome::Skipped(format!("skipped: '{dep}' is down")), None),
+            (None, monitors::Monitor::Push { token, max_age }) => match app.db.last_push(token, now()) {
+                Ok(last) => (monitors::push(&last, *max_age, now()), Some(0.0)),
+                Err(e) => (Outcome::Fail(format!("db: {e}")), None),
+            },
+            (None, _) => match tokio::time::timeout(timeout, m.check.check(timeout)).await {
                 Ok(Ok((msg, ms))) => (Outcome::Ok(msg), ms),
                 Ok(Err(msg)) => (Outcome::Fail(msg), None),
                 Err(_) => (Outcome::Fail(format!("timeout after {timeout:?}")), None),
@@ -512,6 +535,12 @@ mod tests {
         let l = parse_monitors(&[json!({"name": "a", "type": "ping", "host": "h", "disabled": true}), p("b", &["a"])])
             .unwrap();
         assert!(l[0].disabled && !l[1].disabled);
+        let push = |n: &str, t: &str| json!({"name": n, "type": "push", "token": t, "max_age": "1h"});
+        assert!(parse_monitors(&[push("a", "0123456789abcdef"), push("b", "0123456789abcdeF")]).is_ok());
+        assert!(parse_monitors(&[push("a", "short")]).is_err());
+        assert!(parse_monitors(&[push("a", "0123456789/abcdef")]).is_err());
+        let same = [push("a", "0123456789abcdef"), push("b", "0123456789abcdef")];
+        assert!(parse_monitors(&same).err().unwrap().contains("token"));
         assert!(parse_monitors(&[json!({"name": "a", "type": "http"})]).err().unwrap().contains("url"));
     }
 }

@@ -1,3 +1,4 @@
+use crate::Outcome;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -70,6 +71,13 @@ pub enum Monitor {
         interpreter: Option<String>,
         command: String,
     },
+    /// Passive: a device or job calls /push/<token>; FAIL if the last call is older than max_age
+    /// or reported a failure itself. Evaluated by `push()`, not by `check()`.
+    Push {
+        token: String,
+        #[serde(with = "humantime_serde")]
+        max_age: Duration,
+    },
 }
 
 #[derive(Deserialize)]
@@ -116,6 +124,14 @@ impl Monitor {
             Monitor::Systemd { .. } => "systemd",
             Monitor::Ssh { .. } => "ssh",
             Monitor::Script { .. } => "script",
+            Monitor::Push { .. } => "push",
+        }
+    }
+
+    pub fn push_token(&self) -> Option<&str> {
+        match self {
+            Monitor::Push { token, .. } => Some(token),
+            _ => None,
         }
     }
 
@@ -141,6 +157,13 @@ impl Monitor {
             }
             Monitor::Ssh { command, .. } if command.trim().is_empty() => Err("command is empty".into()),
             Monitor::Script { command, .. } if command.trim().is_empty() => Err("command is empty".into()),
+            // the token is the only protection of the push URL
+            Monitor::Push { token, .. }
+                if token.len() < 16 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) =>
+            {
+                Err("token needs at least 16 characters (letters, digits, - and _)".into())
+            }
+            Monitor::Push { max_age, .. } if max_age.is_zero() => Err("max_age must be greater than 0".into()),
             _ => Ok(()),
         }
     }
@@ -170,7 +193,39 @@ impl Monitor {
                 plain(ssh(target, *port, interp(interpreter), command, timeout).await)
             }
             Monitor::Script { interpreter, command } => plain(script(interp(interpreter), command).await),
+            Monitor::Push { .. } => Err("push checks are passive".into()), // never called, see run()
         }
+    }
+}
+
+// ---------- Push: the last call of /push/<token>, kept in the DB so that it survives a restart ----------
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum PushState {
+    #[serde(skip)]
+    /// no call yet; `ts` is when the check started waiting
+    Waiting,
+    Ok,
+    Fail,
+}
+
+pub struct Push {
+    pub ts: u64,
+    pub state: PushState,
+    pub msg: String,
+}
+
+pub fn push(last: &Push, max_age: Duration, now: u64) -> Outcome {
+    let age = Duration::from_secs(now.saturating_sub(last.ts));
+    let show = humantime_serde::re::humantime::format_duration;
+    let with_msg = |s: String| if last.msg.is_empty() { s } else { format!("{} ({s})", last.msg) };
+    match last.state {
+        PushState::Waiting if age > max_age => Outcome::Fail(format!("no push received for {}", show(age))),
+        PushState::Waiting => Outcome::Skipped("waiting for the first push".into()),
+        _ if age > max_age => Outcome::Fail(format!("last push {} ago (max {})", show(age), show(max_age))),
+        PushState::Ok => Outcome::Ok(with_msg(format!("push {} ago", show(age)))),
+        PushState::Fail => Outcome::Fail(with_msg(format!("failure reported {} ago", show(age)))),
     }
 }
 
@@ -535,6 +590,18 @@ pub fn chain(e: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_states() {
+        let max = Duration::from_secs(60);
+        let p = |state, msg: &str, now| push(&Push { ts: 100, state, msg: msg.into() }, max, now);
+        assert!(matches!(p(PushState::Waiting, "", 160), Outcome::Skipped(_)));
+        assert!(matches!(p(PushState::Waiting, "", 161), Outcome::Fail(_)));
+        assert!(matches!(p(PushState::Ok, "done", 160), Outcome::Ok(m) if m == "done (push 1m ago)"));
+        assert!(matches!(p(PushState::Ok, "done", 161), Outcome::Fail(m) if m == "last push 1m 1s ago (max 1m)"));
+        assert!(matches!(p(PushState::Fail, "", 101), Outcome::Fail(_)));
+        assert!(matches!(p(PushState::Ok, "", 50), Outcome::Ok(_))); // clock set back
+    }
 
     #[test]
     fn conditions() {

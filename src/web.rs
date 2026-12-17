@@ -1,4 +1,5 @@
 use crate::db::List;
+use crate::monitors::PushState;
 use crate::{App, WebCfg, die};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -102,6 +103,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/status", get(status))
         .route("/api/history", get(history))
         .route("/api/log", get(log))
+        // push checks: the token in the path is the authorisation
+        .route("/push/{token}", get(push).post(push))
         // admin (bearer token)
         .route("/api/monitors", get(list).post(create))
         .route("/api/monitors/import", post(import))
@@ -138,6 +141,22 @@ async fn history(State(app): S, Query(q): Query<HistQ>) -> Result<Json<Vec<crate
 
 async fn log(State(app): S) -> Result<Json<Vec<crate::db::Event>>, Fail> {
     app.db.log(1000).map(Json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Deserialize)]
+struct PushQ {
+    state: Option<PushState>,
+    #[serde(default)]
+    msg: String,
+}
+
+async fn push(State(app): S, Path(token): Path<String>, Query(q): Query<PushQ>) -> Result<StatusCode, Fail> {
+    let state = q.state.unwrap_or(PushState::Ok);
+    let msg: String = q.msg.lines().next().unwrap_or("").trim().chars().take(200).collect();
+    match app.push(&token, state, &msg).map_err(fail)? {
+        true => Ok(StatusCode::NO_CONTENT),
+        false => Err((StatusCode::NOT_FOUND, "unknown push token".into())),
+    }
 }
 
 // ---------- Admin ----------

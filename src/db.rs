@@ -1,8 +1,9 @@
 use crate::Status;
+use crate::monitors::{Push, PushState};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 const MIN: i64 = 60;
@@ -86,6 +87,9 @@ impl Db {
                 pos INTEGER NOT NULL, name TEXT PRIMARY KEY, config TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS sinks (
                 pos INTEGER NOT NULL, name TEXT PRIMARY KEY, config TEXT NOT NULL);
+             -- last call of /push/<token> per push check
+             CREATE TABLE IF NOT EXISTS pushes (
+                token TEXT PRIMARY KEY, ts INTEGER NOT NULL, state TEXT NOT NULL, msg TEXT NOT NULL);
              -- one row = one check (checks=1) or a merged bucket (checks>1)
              CREATE TABLE IF NOT EXISTS results (
                 ts INTEGER NOT NULL, monitor TEXT NOT NULL, state TEXT NOT NULL, msg TEXT NOT NULL,
@@ -118,6 +122,46 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
+    }
+
+    // ---------- Push checks ----------
+
+    pub fn save_push(&self, token: &str, p: &Push) -> Result<(), String> {
+        let state = if p.state == PushState::Fail { "fail" } else { "ok" };
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO pushes (token, ts, state, msg) VALUES (?1, ?2, ?3, ?4)",
+                params![token, p.ts as i64, state, p.msg],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Last push; for a new token the waiting time starts now.
+    pub fn last_push(&self, token: &str, now: u64) -> Result<Push, String> {
+        let c = self.0.lock().unwrap();
+        c.execute("INSERT OR IGNORE INTO pushes VALUES (?1, ?2, 'waiting', '')", params![token, now as i64])
+            .map_err(|e| e.to_string())?;
+        c.query_row("SELECT ts, state, msg FROM pushes WHERE token = ?1", [token], |r| {
+            let state = match r.get::<_, String>(1)?.as_str() {
+                "ok" => PushState::Ok,
+                "fail" => PushState::Fail,
+                _ => PushState::Waiting,
+            };
+            Ok(Push { ts: r.get::<_, i64>(0)? as u64, state, msg: r.get(2)? })
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    /// Forgets the pushes of deleted checks.
+    pub fn retain_pushes(&self, tokens: &HashSet<String>) -> Result<(), String> {
+        let keep = serde_json::to_string(tokens).map_err(|e| e.to_string())?;
+        let c = self.0.lock().unwrap();
+        c.execute("DELETE FROM pushes WHERE token NOT IN (SELECT value FROM json_each(?1))", [keep])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     // ---------- Backup ----------

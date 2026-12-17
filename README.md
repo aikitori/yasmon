@@ -24,7 +24,8 @@ page and the configuration. The UI is in German.
 - `systemd` – a local unit is active
 - `ssh` – run a command on a remote host (key login only): exit code 0 = OK, first line of output = message
 - `script` – any shell command, same rules
-- Both take an optional interpreter such as `bash` or `python3`; it gets the (multi-line) command on stdin
+- `push` – the other way round: a device, cron job or backup calls a URL; FAIL if no call arrives within a maximum age
+- `ssh` and `script` take an optional interpreter such as `bash` or `python3`; it gets the (multi-line) command on stdin
 
 **Behaviour**
 - Dependencies: if a router is down, the checks behind it are skipped instead of alerting one by one
@@ -131,6 +132,19 @@ timeout = "10s"
 fail_after = 2
 ```
 
+## Push checks
+
+Create a check of type `push` with a maximum age. The form shows its URL, the token in it is random and secret:
+
+```sh
+curl -fsS -m 10 "https://yasmon.example.com/push/<token>"                        # I am alive
+curl -fsS -m 10 "https://yasmon.example.com/push/<token>?state=fail&msg=disk+full"  # report a failure
+backup.sh && curl -fsS -m 10 "https://yasmon.example.com/push/<token>"           # FAIL if the backup fails or never runs
+```
+
+The check evaluates the last call at its normal interval, so a change shows up after one interval at most (a failure
+after *n* intervals with a grace period). Until the first call it is shown as skipped, for the maximum age at most.
+
 ## CSV import
 
 First row: field names, one check per row, empty cells are ignored, checks with the same name are replaced.
@@ -144,6 +158,7 @@ Room temperature;mqtt;192.0.2.10;;1883;home/+/temp;temp;> 18;;mqtt
 
 ## Security
 
+- Whoever knows a push URL can report a state and a message for that one check, nothing else.
 - The admin token protects everything that can run commands (`script`, `ssh`); keep it secret and prefer HTTPS.
 - Checks run as the user running yasmon. `ssh` checks use that user's keys, `~/.ssh/config` and `known_hosts`
   (new hosts are accepted on first contact).

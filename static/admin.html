@@ -259,6 +259,7 @@ const TYPES = {
         ['command', 'text', 'Command', 'systemctl is-active nginx']],
   script: [['interpreter', 'text', 'Interpreter', 'empty = sh -c; e.g. bash, python3'],
            ['command', 'text', 'Command', '/opt/checks/backup.sh']],
+  push: [['max_age', 'dur', 'Max. age', 'required, e.g. 10m or 26h'], ['token', 'text', 'Token', '']],
 };
 // explanation below the command field of ssh/script checks
 const HELP_SCRIPT = 'Without interpreter the command runs with sh -c. With an interpreter (bash, python3 -u, …) that program is '
@@ -329,6 +330,7 @@ function target(m) {
   if (m.type === 'mqtt') return `${m.host}:${m.port || 1883}${m.topic ? ' · ' + m.topic : ''}${m.condition ? ' ' + m.condition : ''}`;
   const cmd = m.command && (m.interpreter ? `${m.interpreter}: ` : '') + m.command;
   if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${cmd}`;
+  if (m.type === 'push') return `≤ ${m.max_age}`; // the token is a secret
   const t = m.url || m.host || m.unit || cmd || '';
   return m.port ? `${t}:${m.port}` : t;
 }
@@ -399,6 +401,36 @@ function openEditor(m) {
   $('editor').scrollIntoView({ behavior: 'smooth' });
 }
 
+const copyBtn = (text, label) => {
+  const b = button(T(label), '', async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = T('Copied ✓'); }
+    catch { b.textContent = T('Copying not allowed (HTTPS only) – please select the text'); }
+  });
+  return b;
+};
+
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+// URL the device or job has to call (in the push form), follows the token field
+function pushBox() {
+  const box = el('div', 'keybox');
+  const draw = () => {
+    const url = new URL('push/' + $('f_token').value.trim(), location.href).href;
+    const cmd = `curl -fsS -m 10 "${url}"`;
+    box.replaceChildren(
+      el('p', 'muted', T('Call this URL regularly (GET or POST). If no call arrives within the max. age, the check fails:')),
+      el('code', 'pubkey', url),
+      el('p', 'muted', T('Optional: ?state=fail reports a failure, &msg=… sets the message. Example for the end of a job:')),
+      el('code', 'pubkey', cmd),
+      el('div', 'bar', ''),
+    );
+    box.lastChild.append(copyBtn(url, 'Copy URL'), copyBtn(cmd, 'Copy command'));
+  };
+  $('f_token').oninput = draw;
+  draw();
+  return box;
+}
+
 // yasmon's public key to add on the target hosts (in the ssh form)
 function sshKeyBox() {
   const box = el('div', 'keybox');
@@ -409,13 +441,6 @@ function sshKeyBox() {
       return;
     }
     const cmd = `mkdir -p ~/.ssh && echo '${k.key}' >> ~/.ssh/authorized_keys`;
-    const copyBtn = (text, label) => {
-      const b = button(T(label), '', async () => {
-        try { await navigator.clipboard.writeText(text); b.textContent = T('Copied ✓'); }
-        catch { b.textContent = T('Copying not allowed (HTTPS only) – please select the text'); }
-      });
-      return b;
-    };
     box.replaceChildren(
       el('p', 'muted', T('Public key of yasmon – add it to ~/.ssh/authorized_keys of the target user:')),
       el('code', 'pubkey', k.key),
@@ -430,6 +455,7 @@ function sshKeyBox() {
 }
 
 function buildFields(type, values) {
+  if (type === 'push' && !values.token) values = { ...values, token: newToken() };
   const g = $('fields'); g.replaceChildren();
   const typeSel = document.createElement('select'); typeSel.id = 'f_type';
   for (const t of Object.keys(TYPES)) typeSel.add(new Option(t, t, false, t === type));
@@ -439,6 +465,7 @@ function buildFields(type, values) {
   for (const [key, kind, label, ph] of fieldsOf(type)) {
     if (key === COMMON[1][0]) {
       if (type === 'ssh') g.append(sshKeyBox());
+      if (type === 'push') g.append(pushBox());
       const sep = document.createElement('div'); sep.className = 'sep'; g.append(sep);
     }
     const l = document.createElement('label'); l.textContent = T(label); l.htmlFor = 'f_' + key;
@@ -648,6 +675,8 @@ function csvToMonitors(text) {
       if (!f) throw new Error(T('{line}: column "{k}" does not exist for type {type}', { line, k, type }));
       try { m[k] = toValue(f[1], r[i]); } catch (e) { throw new Error(`${line}, ${k}: ${e.message}`); }
     });
+    // no token in the CSV: keep the one of the check being replaced, so its URL stays valid
+    if (type === 'push') m.token ??= monitors.find(x => x.name === m.name)?.token || newToken();
     return m;
   });
 }
