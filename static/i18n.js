@@ -163,6 +163,7 @@ const DE = {
   "– choose –": "– auswählen –",
   "Replace the current template?": "Aktuellen Inhalt ersetzen?",
   "ntfy: the webhook URL is the server without the topic, e.g. https://ntfy.sh – enter your topic in the JSON. Access token: header \"Authorization: Bearer tk_…\".": "ntfy: Die Webhook-URL ist der Server ohne Topic, z. B. https://ntfy.sh – das Topic im JSON eintragen. Zugriffstoken: Header „Authorization: Bearer tk_…“.",
+  "Telegram: create a bot with @BotFather; the webhook URL is https://api.telegram.org/bot<token>/sendMessage. Send the bot a message first, then https://api.telegram.org/bot<token>/getUpdates shows your chat id (groups: negative number).": "Telegram: Mit @BotFather einen Bot anlegen; die Webhook-URL ist https://api.telegram.org/bot<token>/sendMessage. Dem Bot zuerst eine Nachricht schreiben, dann zeigt https://api.telegram.org/bot<token>/getUpdates die Chat-ID (Gruppen: negative Zahl).",
   "Gotify: the webhook URL is https://<server>/message, the app token goes into the header \"X-Gotify-Key: …\".": "Gotify: Die Webhook-URL ist https://<server>/message, das App-Token kommt in den Header „X-Gotify-Key: …“.",
   "Email": "E-Mail",
   "SMTP server": "SMTP-Server",

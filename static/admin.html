@@ -708,6 +708,10 @@ const PRESETS = [
   "message": "{msg}",
   "priority": 5
 }`, 'Gotify: the webhook URL is https://<server>/message, the app token goes into the header "X-Gotify-Key: …".'],
+  ['Telegram', `{
+  "chat_id": "your-chat-id",
+  "text": "{icon} {name}: {STATE}\\n{msg}"
+}`, 'Telegram: create a bot with @BotFather; the webhook URL is https://api.telegram.org/bot<token>/sendMessage. Send the bot a message first, then https://api.telegram.org/bot<token>/getUpdates shows your chat id (groups: negative number).'],
   ['Discord', `{
   "content": "{icon} **{name}** is {STATE}: {msg}"
 }`, ''],

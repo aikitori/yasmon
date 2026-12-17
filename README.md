@@ -49,8 +49,8 @@ page and the configuration. The UI is in German.
 - Every result is stored in SQLite. Older data is thinned out automatically (raw for 2 days, then 10-minute,
   hourly and daily buckets), but kept at full resolution around state changes and never mixes failures with OK
 - Notifications by email (SMTP with STARTTLS/TLS) or webhook: the status as JSON or your own
-  payload with placeholders like `{name}`, `{state}`, `{msg}`, with ready-made templates for ntfy, Gotify, Discord
-  and Slack/Mattermost; custom HTTP headers and a "send test" button
+  payload with placeholders like `{name}`, `{state}`, `{msg}`, with ready-made templates for ntfy, Gotify, Telegram,
+  Discord and Slack/Mattermost; custom HTTP headers and a "send test" button
 - Default channels for all checks, or a channel selection per check
 
 ## Installation
