@@ -202,12 +202,11 @@ fn placeholder(key: &str, s: &Status) -> Option<String> {
         "state" => s.state.as_str().into(),
         "STATE" => s.state.as_str().to_uppercase(),
         "icon" => icon(s.state).into(),
-        // German on purpose: carried over from simplemonitor
         "state_text" => match s.state {
-            State::Fail => "fehlgeschlagen",
-            State::Ok => "erfolgreich",
-            State::Skipped => "übersprungen",
-            State::Unknown => "unbekannt",
+            State::Fail => "failed",
+            State::Ok => "successful",
+            State::Skipped => "skipped",
+            State::Unknown => "unknown",
         }
         .into(),
         "msg" => s.msg.clone(),
@@ -308,7 +307,7 @@ mod tests {
         assert_eq!(v["x"], 3);
         assert_eq!(v["keep"], "{unknown}");
         assert_eq!(fill("{msg} at {time}", &s, true), "Host 192.0.2.1 is not alive at 2026-12-14T08:00:00Z");
-        assert_eq!(fill("{icon} {state_text}", &s, true), "❌ fehlgeschlagen");
+        assert_eq!(fill("{icon} {state_text}", &s, true), "❌ failed");
     }
 
     #[test]
