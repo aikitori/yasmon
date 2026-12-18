@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "yasmon"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "axum",
  "axum-server",
