@@ -61,6 +61,48 @@
   footer.foot { padding: 1.5rem 1rem; text-align: center; font-size: .8rem; }
   footer.foot a { color: inherit; }
   details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
+  /* Phone: header and tabs in one line each, the tables as cards, the form in one column */
+  @media (max-width: 700px) {
+    .top { flex-wrap: wrap; gap: .3rem .4rem; padding: .5rem .8rem; }
+    .top nav { order: 5; flex: 1 0 100%; } /* second line: Status · Log · Admin */
+    .top nav a { padding: .35rem .7rem; }
+    .top .spacer { display: none; }
+    .top #langBtn { margin-left: auto; }
+    .top button { padding: .35rem .55rem; }
+    main { padding: 1rem .7rem 2rem; }
+    .tabs { overflow-x: auto; scrollbar-width: none; }
+    .tabs a { padding: .5rem .7rem; white-space: nowrap; }
+    #checks .tags { flex-wrap: nowrap; overflow-x: auto; }
+    #checks .tags button { flex: none; padding: .35rem .7rem; }
+    .toolbar #q { flex: 1 0 100%; max-width: none !important; font-size: 16px; } /* below 16px iOS zooms in */
+    .toolbar button { flex: 1; }
+    input[type=text], input[type=password], select, textarea { font-size: 16px; }
+    .grid { grid-template-columns: 1fr; gap: .25rem; }
+    .grid label { margin-top: .5rem; }
+    .grid :is(.hint, .warnline, p) { grid-column: 1 !important; margin: 0 !important; }
+    .card > .pad { padding: 1rem; }
+    #bulk .bar > * { flex: 1 1 100%; }
+    #bulk #bulkCount { flex: none; }
+    /* lists as cards */
+    #checks table, #checks tbody, #sinks table, #sinks tbody, td.empty { display: block; }
+    #checks thead tr { display: flex; align-items: center; gap: .5rem; padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
+    #checks thead th { display: none; padding: 0; border: 0; }
+    #checks thead th.sel { display: block; }
+    #checks thead tr::after { content: attr(data-all); color: var(--muted); font-size: .85rem; }
+    #sinks thead { display: none; }
+    #rows tr, #sinkRows tr { display: grid; grid-template-columns: auto 1fr; gap: .2rem .6rem; align-items: start;
+                             padding: .6rem .8rem; border-bottom: 1px solid var(--line); }
+    #rows td, #sinkRows td { padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+    #rows td.sel { grid-row: 1 / 4; padding-top: .15rem; }
+    #rows td:not(.sel), #sinkRows td { grid-column: 2; }
+    #sinkRows td { grid-column: 1 / -1; }
+    #rows td.target, #sinkRows td.target { font-size: .8rem; }
+    #rows td.iv::before { content: "⏱ "; }
+    #rows td.dep::before { content: "↳ "; }
+    #rows td.dep.none { display: none; }
+    #rows td.actions, #sinkRows td.actions { display: flex; justify-content: flex-end; gap: .2rem; flex-wrap: wrap; }
+    #rows td.actions button, #sinkRows td.actions button { padding: .4rem .6rem; }
+  }
 </style>
 </head>
 <body>
@@ -388,11 +430,12 @@ function render() {
     const now = button(T('Check now'), 'ghost', () => checkNow(m.name, now));
     now.disabled = !!m.disabled;
     actions.append(now, ' ', button(T('Edit'), 'ghost', () => openEditor(m)), ' ', button(T('Delete'), 'danger ghost', () => del(m.name)));
-    tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted', m.interval || T('default')),
-              el('td', 'muted', (m.depends || []).join(', ') || '–'), actions);
+    tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted iv', m.interval || T('default')),
+              el('td', 'muted dep' + (m.depends?.length ? '' : ' none'), (m.depends || []).join(', ') || '–'), actions);
     return tr;
   }));
   $('all').checked = shown.length > 0 && shown.every(m => selected.has(m.name));
+  $('all').closest('tr').dataset.all = T('Select all visible');
   $('all').onchange = () => { for (const m of shown) $('all').checked ? selected.add(m.name) : selected.delete(m.name); render(); };
   $('bulk').hidden = !selected.size;
   $('bulkCount').textContent = T('{n} selected:', { n: selected.size });
@@ -911,6 +954,7 @@ async function load() {
   for (const n of selected) if (!monitors.some(m => m.name === n)) selected.delete(n);
   $('login').hidden = true; $('main').hidden = false; $('logoutBtn').hidden = false;
   render();
+  showTab(); // only now the tabs are visible and have their final width (counts)
 }
 
 // ---------- Backup ----------
@@ -959,6 +1003,9 @@ $('logoutBtn').onclick = logout;
 function showTab() {
   const tab = ['#sinks', '#backup'].includes(location.hash) ? location.hash.slice(1) : 'checks';
   for (const t of ['checks', 'sinks', 'backup']) { $(t).hidden = t !== tab; $('tab-' + t).classList.toggle('on', t === tab); }
+  // phones: the tab bar scrolls sideways, keep the active tab in view (only the bar, not the page)
+  const bar = $('tab-' + tab).parentElement, a = $('tab-' + tab);
+  bar.scrollLeft = Math.max(0, a.offsetLeft - bar.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2);
 }
 window.onhashchange = showTab;
 showTab();
