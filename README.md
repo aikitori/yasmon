@@ -145,6 +145,10 @@ backup.sh && curl -fsS -m 10 "https://yasmon.example.com/push/<token>"          
 The check evaluates the last call at its normal interval, so a change shows up after one interval at most (a failure
 after *n* intervals with a grace period). Until the first call it is shown as skipped, for the maximum age at most.
 
+The Healthchecks suffixes work too, so tools with a Healthchecks hook (e.g. borgmatic) can use the push URL as their
+ping URL: `/push/<token>/fail` reports a failure, `/push/<token>/<exit code>` reports OK for 0 and a failure otherwise,
+`/push/<token>/start` and `/push/<token>/log` are accepted and change nothing.
+
 ## CSV import
 
 First row: field names, one check per row, empty cells are ignored, checks with the same name are replaced.

@@ -105,6 +105,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/log", get(log))
         // push checks: the token in the path is the authorisation
         .route("/push/{token}", get(push).post(push))
+        .route("/push/{token}/{signal}", get(push_signal).post(push_signal))
         // admin (bearer token)
         .route("/api/monitors", get(list).post(create))
         .route("/api/monitors/import", post(import))
@@ -151,9 +152,31 @@ struct PushQ {
 }
 
 async fn push(State(app): S, Path(token): Path<String>, Query(q): Query<PushQ>) -> Result<StatusCode, Fail> {
-    let state = q.state.unwrap_or(PushState::Ok);
-    let msg: String = q.msg.lines().next().unwrap_or("").trim().chars().take(200).collect();
-    match app.push(&token, state, &msg).map_err(fail)? {
+    store_push(&app, &token, Some(q.state.unwrap_or(PushState::Ok)), &q.msg)
+}
+
+/// Healthchecks-style suffixes, e.g. for the borgmatic hook: /fail, /<exit code> (0 = OK);
+/// /start and /log are accepted but change nothing (there is no "running" state).
+async fn push_signal(
+    State(app): S,
+    Path((token, signal)): Path<(String, String)>,
+    Query(q): Query<PushQ>,
+) -> Result<StatusCode, Fail> {
+    let state = match signal.as_str() {
+        "fail" => Some(PushState::Fail),
+        "start" | "log" => None,
+        s => match s.parse::<u8>() {
+            Ok(0) => Some(PushState::Ok),
+            Ok(_) => Some(PushState::Fail),
+            Err(_) => return Err((StatusCode::NOT_FOUND, "unknown push signal".into())),
+        },
+    };
+    store_push(&app, &token, state, &q.msg)
+}
+
+fn store_push(app: &App, token: &str, state: Option<PushState>, msg: &str) -> Result<StatusCode, Fail> {
+    let msg: String = msg.lines().next().unwrap_or("").trim().chars().take(200).collect();
+    match app.push(token, state, &msg).map_err(fail)? {
         true => Ok(StatusCode::NO_CONTENT),
         false => Err((StatusCode::NOT_FOUND, "unknown push token".into())),
     }

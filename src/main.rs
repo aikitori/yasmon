@@ -265,10 +265,12 @@ impl App {
     }
 
     /// Stores a call of /push/<token>; false = unknown token. The check itself picks it up on its next run.
-    pub fn push(&self, token: &str, state: monitors::PushState, msg: &str) -> Result<bool, String> {
+    /// state None (/start, /log) only confirms the token and changes nothing.
+    pub fn push(&self, token: &str, state: Option<monitors::PushState>, msg: &str) -> Result<bool, String> {
         if !self.live.read().unwrap().push_tokens.contains(token) {
             return Ok(false);
         }
+        let Some(state) = state else { return Ok(true) };
         self.db.save_push(token, &monitors::Push { ts: now(), state, msg: msg.into() }).map(|_| true)
     }
 
