@@ -294,6 +294,7 @@ mod tests {
             latency_ms: 1.5,
             tags: vec!["0815".into(), "lager".into()],
             runs: 0,
+            detail: None,
         }
     }
 

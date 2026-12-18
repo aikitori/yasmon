@@ -101,7 +101,7 @@
 <main>
   <nav class="tags" id="tags" aria-label="Filter by tag"></nav>
   <table class="st">
-    <thead><tr><th>Status</th><th>check</th><th>Type</th><th>Since</th><th>Failures</th><th>24 h</th><th>Duration</th><th>Checked</th><th>Message</th></tr></thead>
+    <thead><tr><th>Status</th><th>check</th><th>Type</th><th>Since</th><th>Failures</th><th>24 h</th><th>Value</th><th>Checked</th><th>Message</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
   <p class="muted foot">Refreshes every 10 s · click a row for its history</p>
@@ -192,6 +192,22 @@ const fmtMs = v => v == null ? '–' : (v < 10 ? v.toFixed(2) : Math.round(v)) +
 // the response time only means something here (push measures nothing, cert/mqtt/systemd not what matters)
 const TIMED = ['ping', 'http', 'tcp', 'dns', 'ssh', 'script'];
 const latency = m => TIMED.includes(m.kind) && m.last_check && !(m.failures > 0) ? m.latency_ms : null;
+// the "value" column: response time, or what matters for the type instead (days left, age of the last push,
+// MQTT value). sort keeps the types apart: within a type by value, the groups one after another.
+function colValue(m) {
+  const d = m.detail;
+  if (d?.kind === 'days') return { text: T('{n} d', { n: d.days }), sort: 1e9 + d.days };
+  if (d?.kind === 'pushed') { // counted up on every refresh, not only when the check runs
+    const age = Math.max(0, Date.now() / 1000 - d.at);
+    // hours up to 2 days: "26 h" says more than "1 d"
+    const span = x => x < 60 ? Math.floor(x) + ' s' : x < 3600 ? Math.floor(x / 60) + ' min'
+      : x < 172800 ? Math.floor(x / 3600) + ' h' : Math.floor(x / 86400) + ' d';
+    return { text: `${span(age)} / ${span(d.max)}`, sort: 2e9 + age };
+  }
+  if (d?.kind === 'value') { const n = parseFloat(d.value); return { text: d.value, sort: 3e9 + (Number.isFinite(n) ? n : 0) }; }
+  const ms = latency(m);
+  return ms == null ? null : { text: fmtMs(ms), sort: ms };
+}
 
 async function render() {
   try {
@@ -203,7 +219,7 @@ async function render() {
     const rank = { fail: 0, warn: 1, skipped: 2, unknown: 3, ok: 4 };
     const rankOf = m => rank[shownState(m)], top = m => Math.min(rankOf(m), 3);
     const keys = [rankOf, m => m.name, m => m.kind, m => -m.since, m => m.failures,
-                  m => uptime_24h[m.name], latency, m => -m.last_check, m => m.msg];
+                  m => uptime_24h[m.name], m => colValue(m)?.sort ?? null, m => -m.last_check, m => m.msg];
     const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
       : typeof a === 'string' ? a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' }) : (a > b) - (a < b);
     const [col, dir] = sortBy;
@@ -231,7 +247,7 @@ async function render() {
       }
       tr.append(td(state.toUpperCase(), 's ' + state), name, td(m.kind, 'k'), td(ago(m.since), 'num since'),
                 td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
-                td(fmtMs(latency(m)), 'num dur' + (latency(m) == null ? ' none' : '')), td(ago(m.last_check), 'num'), msg);
+                td(colValue(m)?.text ?? '–', 'num dur' + (colValue(m) ? '' : ' none')), td(ago(m.last_check), 'num'), msg);
       tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
       rows.push(tr);
       if (open === m.name) rows.push(await detail(m, uptime_24h[m.name]));

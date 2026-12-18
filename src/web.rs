@@ -385,6 +385,7 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
         latency_ms: 0.0,
         tags: vec!["test".into()],
         runs: 0,
+        detail: None,
     };
     sink.deliver(&demo).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     Ok(StatusCode::NO_CONTENT)

@@ -189,6 +189,8 @@ pub struct Status {
     pub failures: u32,
     pub latency_ms: f64,
     pub tags: Vec<String>,
+    /// shown instead of the response time (cert, push, mqtt); none after a failure
+    pub detail: Option<monitors::Detail>,
     /// counts the runs, lets "Check now" see that its check has run
     #[serde(skip)]
     pub runs: u64,
@@ -353,6 +355,7 @@ impl App {
                     latency_ms: 0.0,
                     tags: m.tags.clone(),
                     runs: 0,
+                    detail: None,
                 },
             })
             .collect();
@@ -406,22 +409,25 @@ async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: Mon
         let mut fail_after = fail_after;
         let down_dep = down_dependency(&m.depends, &state.read().unwrap());
         let t0 = Instant::now();
-        let (outcome, measured_ms) = match (down_dep, &m.check) {
-            (Some(dep), _) => (Outcome::Skipped(format!("skipped: '{dep}' is down")), None),
+        let (outcome, measured_ms, detail) = match (down_dep, &m.check) {
+            (Some(dep), _) => (Outcome::Skipped(format!("skipped: '{dep}' is down")), None, None),
             (None, monitors::Monitor::Push { token, max_age }) => match app.db.last_push(token, now()) {
                 Ok(last) => {
                     // a reported failure is meant: no grace period
                     if last.state == monitors::PushState::Fail {
                         fail_after = 1;
                     }
-                    (monitors::push(&last, *max_age, now()), Some(0.0))
+                    // also on FAIL: how long the last call is ago is what one wants to know
+                    let pushed = (last.state != monitors::PushState::Waiting)
+                        .then_some(monitors::Detail::Pushed { at: last.ts, max: max_age.as_secs() });
+                    (monitors::push(&last, *max_age, now()), Some(0.0), pushed)
                 }
-                Err(e) => (Outcome::Fail(format!("db: {e}")), None),
+                Err(e) => (Outcome::Fail(format!("db: {e}")), None, None),
             },
             (None, _) => match tokio::time::timeout(timeout, m.check.check(timeout)).await {
-                Ok(Ok((msg, ms))) => (Outcome::Ok(msg), ms),
-                Ok(Err(msg)) => (Outcome::Fail(msg), None),
-                Err(_) => (Outcome::Fail(format!("timeout after {timeout:?}")), None),
+                Ok(Ok((msg, ms, detail))) => (Outcome::Ok(msg), ms, detail),
+                Ok(Err(msg)) => (Outcome::Fail(msg), None, None),
+                Err(_) => (Outcome::Fail(format!("timeout after {timeout:?}")), None, None),
             },
         };
         // A failure measures no response time (otherwise e.g. the timeout shows up as a spike in the
@@ -433,6 +439,7 @@ async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: Mon
             let before = st.state;
             let alert = apply(st, outcome, fail_after, now());
             st.runs += 1;
+            st.detail = detail;
             let alert = alert || remind(st, repeat, last_alert, now());
             if alert && st.state == State::Fail {
                 last_alert = now();
@@ -529,6 +536,7 @@ mod tests {
             latency_ms: 0.0,
             tags: vec![],
             runs: 0,
+            detail: None,
         };
         assert!(!apply(&mut s, Outcome::Ok("".into()), 2, 1)); // start OK: no alert
         assert!(!apply(&mut s, Outcome::Fail("".into()), 2, 2)); // grace period
@@ -556,6 +564,7 @@ mod tests {
             latency_ms: 0.0,
             tags: vec![],
             runs: 0,
+            detail: None,
         };
         assert!(!remind(&s, None, 0, 99_999)); // no repeat set
         assert!(!remind(&s, Some(3600), 1000, 4599));
@@ -579,6 +588,7 @@ mod tests {
             latency_ms: 0.0,
             tags: vec![],
             runs: 0,
+            detail: None,
         };
         let all = [
             st("ok", State::Ok, 0),

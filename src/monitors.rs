@@ -201,11 +201,13 @@ impl Monitor {
         }
     }
 
-    /// Ok((message, measured time in ms if more precise than the total duration)) or Err(error message)
-    pub async fn check(&self, timeout: Duration) -> Result<(String, Option<f64>), String> {
-        let plain = |r: Result<String, String>| r.map(|m| (m, None));
+    /// Ok((message, measured time in ms if more precise than the total duration, value shown instead of
+    /// the response time)) or Err(error message)
+    pub async fn check(&self, timeout: Duration) -> Result<(String, Option<f64>, Option<Detail>), String> {
+        let plain = |r: Result<String, String>| r.map(|m| (m, None, None));
+        let timed = |r: Result<(String, Option<f64>), String>| r.map(|(m, ms)| (m, ms, None));
         match self {
-            Monitor::Ping { host } => ping(host, timeout).await,
+            Monitor::Ping { host } => timed(ping(host, timeout).await),
             Monitor::Http { url, status, contains, not_contains, insecure, method, headers, body, max_ms } => {
                 let req = HttpReq {
                     url,
@@ -220,13 +222,15 @@ impl Monitor {
                     not_contains: not_contains.as_deref(),
                     max_ms: *max_ms,
                 };
-                http(&req, &want, timeout).await
+                timed(http(&req, &want, timeout).await)
             }
             Monitor::Dns { host, record, server, expect } => {
                 plain(dns(host, record.as_deref(), server.as_deref(), expect.as_deref(), timeout).await)
             }
             Monitor::Tcp { host, port } => plain(tcp(host, *port).await),
-            Monitor::Cert { host, port, warn_days } => plain(cert(host, *port, *warn_days).await),
+            Monitor::Cert { host, port, warn_days } => {
+                cert(host, *port, *warn_days).await.map(|(m, days)| (m, None, Some(Detail::Days { days })))
+            }
             Monitor::Mqtt { host, port, tls, username, password, topic, field, condition, max_age } => {
                 let key = BrokerKey {
                     host: host.clone(),
@@ -235,7 +239,9 @@ impl Monitor {
                     username: username.clone(),
                     password: password.clone(),
                 };
-                plain(mqtt(&key, topic.as_deref(), field.as_deref(), condition.as_deref(), *max_age, timeout).await)
+                mqtt(&key, topic.as_deref(), field.as_deref(), condition.as_deref(), *max_age, timeout)
+                    .await
+                    .map(|(m, value)| (m, None, value.map(|value| Detail::Value { value })))
             }
             Monitor::Systemd { unit } => plain(systemd(unit).await),
             Monitor::Ssh { target, port, interpreter, command } => {
@@ -245,6 +251,18 @@ impl Monitor {
             Monitor::Push { .. } => Err("push checks are passive".into()), // never called, see run()
         }
     }
+}
+
+/// Shown on the status page instead of the response time, where that says nothing.
+#[derive(serde::Serialize, Clone, PartialEq, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Detail {
+    /// cert: days until the certificate expires
+    Days { days: i64 },
+    /// push: time of the last call and the allowed age (s); the page counts the age up itself
+    Pushed { at: u64, max: u64 },
+    /// mqtt: the value read from the topic
+    Value { value: String },
 }
 
 // ---------- Push: the last call of /push/<token>, kept in the DB so that it survives a restart ----------
@@ -434,7 +452,7 @@ async fn tcp(host: &str, port: u16) -> Result<String, String> {
     Ok(format!("port {port} open"))
 }
 
-async fn cert(host: &str, port: u16, warn_days: i64) -> Result<String, String> {
+async fn cert(host: &str, port: u16, warn_days: i64) -> Result<(String, i64), String> {
     use rustls_platform_verifier::ConfigVerifierExt;
     use tokio_rustls::rustls::{ClientConfig, pki_types::ServerName};
     static CFG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
@@ -449,7 +467,7 @@ async fn cert(host: &str, port: u16, warn_days: i64) -> Result<String, String> {
     let not_after = x.validity().not_after;
     let days = (not_after.timestamp() - crate::now() as i64) / 86400;
     let msg = format!("valid for {days} more days (until {not_after})");
-    if days < warn_days { Err(msg) } else { Ok(msg) }
+    if days < warn_days { Err(msg) } else { Ok((msg, days)) }
 }
 
 // ---------- MQTT: one persistent connection per broker, checks only register their topic ----------
@@ -544,7 +562,7 @@ async fn mqtt(
     condition: Option<&str>,
     max_age: Option<Duration>,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let b = broker(key);
     let mut fresh = false; // first check after registering the topic or before the first connect
     {
@@ -582,11 +600,11 @@ fn evaluate(
     field: Option<&str>,
     condition: Option<&str>,
     max_age: Option<Duration>,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     if !st.connected {
         return Err(if st.err.is_empty() { "connecting…".into() } else { format!("not connected: {}", st.err) });
     }
-    let Some(t) = topic else { return Ok("connected".into()) };
+    let Some(t) = topic else { return Ok(("connected".into(), None)) };
     let Some((at, real_topic, payload)) = st.filters.get(t).cloned().flatten() else {
         return Err(format!("no message on {t} yet"));
     };
@@ -597,7 +615,7 @@ fn evaluate(
     let value = extract(&payload, field).map_err(|e| format!("{real_topic}: {e}"))?;
     match condition {
         Some(c) if !compare(&value, c)? => Err(format!("{real_topic}: {value} – expected {c}")),
-        _ => Ok(format!("{real_topic}: {value}")),
+        _ => Ok((format!("{real_topic}: {value}"), Some(value))),
     }
 }
 
@@ -758,6 +776,17 @@ mod tests {
         assert_eq!(dns_server("192.168.1.1:5353").unwrap().port(), 5353);
         assert_eq!(dns_server("[2620:fe::fe]:53").unwrap().port(), 53);
         assert!(dns_server("dns.example.com").is_err());
+    }
+
+    #[test]
+    fn mqtt_value_for_the_status_page() {
+        let mut st = BrokerState { connected: true, ..Default::default() };
+        st.filters
+            .insert("home/+/temp".into(), Some((Instant::now(), "home/kitchen/temp".into(), r#"{"t": 21.5}"#.into())));
+        let (msg, value) = evaluate(&st, Some("home/+/temp"), Some("t"), Some("> 18"), None).unwrap();
+        assert_eq!((msg.as_str(), value.as_deref()), ("home/kitchen/temp: 21.5", Some("21.5")));
+        assert_eq!(evaluate(&st, None, None, None, None).unwrap().1, None); // only "connected"
+        assert!(evaluate(&st, Some("home/+/temp"), Some("t"), Some("> 30"), None).is_err());
     }
 
     #[test]
