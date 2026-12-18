@@ -312,7 +312,8 @@ function drawChart(rows, from, to) {
       legend: { right: 0, top: 0, itemWidth: 12, textStyle: { fontSize: 11 } },
       xAxis: { type: 'time' },
       yAxis: { type: 'value', name: 'ms', nameTextStyle: { align: 'right' }, splitLine: { lineStyle: { opacity: .3 } } },
-      dataZoom: [{ type: 'inside' }],
+      // keep values outside the view: the line then runs to the edge instead of starting at the first point
+      dataZoom: [{ type: 'inside', filterMode: 'none' }],
       series: [
         // gaps for FAIL/skipped instead of a continuous line
         { name: T('Response time'), type: 'line', showSymbol: false, sampling: 'lttb', connectNulls: false,
@@ -325,7 +326,8 @@ function drawChart(rows, from, to) {
   det.chart.setOption({
     xAxis: { min: from * 1000, max: to * 1000 },
     series: [
-      { data: rows.map(r => [r.ts * 1000, r.state === 'ok' ? r.latency_ms : null]) },
+      // few values (e.g. hourly checks): show the points, a single one draws no line
+      { data: rows.map(r => [r.ts * 1000, r.state === 'ok' ? r.latency_ms : null]), showSymbol: rows.length <= 60 },
       { data: rows.filter(r => r.state === 'fail').map(r => [r.ts * 1000, 0]) },
     ],
   });
@@ -341,6 +343,8 @@ async function detail(m, uptime) {
   const first = rows.length ? rows[0].ts : to;
   const from = Math.max(to - hours * 3600, Math.min(first, to - 60));
   const clipped = from > to - hours * 3600;
+  // the first row may lie before the period (state at its start): it draws, but does not count
+  const inside = rows.filter(r => r.ts >= from);
 
   const bar = el('div', 'bar');
   const seg = el('div', 'seg');
@@ -350,7 +354,7 @@ async function detail(m, uptime) {
     seg.append(b);
   }
   let ok = 0, all = 0;
-  for (const r of rows) if (r.state === 'ok' || r.state === 'fail') { all += r.checks; if (r.state === 'ok') ok += r.checks; }
+  for (const r of inside) if (r.state === 'ok' || r.state === 'fail') { all += r.checks; if (r.state === 'ok') ok += r.checks; }
   const up = el('span', 'muted');
   if (all) up.append(T('Availability '), el('span', 'up', pct(100 * ok / all)), all === 1 ? ` · 1 ${T('check')}` : ` · ${T('{n} checks', { n: all })}`);
   else up.textContent = T('No data in this period');
@@ -376,7 +380,7 @@ async function detail(m, uptime) {
 
   const list = el('ul', 'changes');
   // only real changes (e.g. not OK -> restart -> OK)
-  const changes = rows.filter(r => r.changed).filter((r, i, a) => i === 0 || a[i - 1].state !== r.state).slice(-15).reverse();
+  const changes = inside.filter(r => r.changed).filter((r, i, a) => i === 0 || a[i - 1].state !== r.state).slice(-15).reverse();
   for (const r of changes) {
     const li = el('li');
     li.append(el('time', '', fmt(r.ts)), el('span', 'pill ' + r.state, r.state.toUpperCase()), el('span', '', r.msg));

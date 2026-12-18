@@ -227,10 +227,18 @@ impl Db {
         c.execute("DELETE FROM results WHERE monitor = ?1", [monitor]).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// Rows since `from`, plus the last one before it: it holds the state at the start of the period
+    /// (otherwise a check that runs hourly shows an empty start and no line in the 1 h view).
     pub fn history(&self, monitor: &str, from: i64) -> Result<Vec<Row>, String> {
         let c = self.0.lock().unwrap();
         let mut st = c
-            .prepare("SELECT ts, state, msg, latency_ms, checks, changed FROM results WHERE monitor = ?1 AND ts >= ?2 ORDER BY ts")
+            .prepare(
+                "SELECT ts, state, msg, latency_ms, checks, changed FROM results WHERE monitor = ?1 AND ts >= ?2
+                 UNION ALL
+                 SELECT * FROM (SELECT ts, state, msg, latency_ms, checks, changed FROM results
+                                WHERE monitor = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1)
+                 ORDER BY ts",
+            )
             .map_err(|e| e.to_string())?;
         let rows = st
             .query_map(params![monitor, from], |r| {
@@ -365,6 +373,32 @@ mod tests {
         let qi = |sql: &str| -> i64 { inc.0.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(qi("SELECT COUNT(*) FROM results"), rows, "inkrementell = voll");
         assert_eq!(qi("SELECT SUM(checks) FROM results"), total);
+    }
+
+    #[test]
+    fn history_starts_with_the_row_before() {
+        let db = Db::init(Connection::open_in_memory().unwrap()).unwrap();
+        let st = |name: &str, t: u64| Status {
+            name: name.into(),
+            kind: "http",
+            state: crate::State::Ok,
+            msg: String::new(),
+            last_check: t,
+            since: 0,
+            failures: 0,
+            latency_ms: 1.0,
+            tags: vec![],
+        };
+        for t in [100, 3700, 7300] {
+            db.record(&st("a", t), false).unwrap();
+            db.record(&st("b", t + 1), false).unwrap();
+        }
+        let ts = |from| db.history("a", from).unwrap().iter().map(|r| r.ts).collect::<Vec<_>>();
+        assert_eq!(ts(5000), [3700, 7300]);
+        assert_eq!(ts(3701), [3700, 7300]);
+        assert_eq!(ts(0), [100, 3700, 7300]);
+        assert_eq!(ts(9000), [7300]);
+        assert!(db.history("x", 0).unwrap().is_empty());
     }
 
     #[test]
