@@ -61,7 +61,8 @@
     [hidden] { display: none !important; }
     .top:not(.menu) :is(nav, #updated, #notifyBtn, #langBtn) { display: none; }
     .top.menu::after { content: ""; order: 4; width: 100%; } /* line break before the menu */
-    .tags { flex-wrap: nowrap; overflow-x: auto; padding: .5rem .8rem; }
+    /* stays below the header while scrolling; --top-h follows the header height (menu open or closed) */
+    .tags { flex-wrap: nowrap; overflow-x: auto; padding: .5rem .8rem; position: sticky; top: var(--top-h, 0); z-index: 4; }
     .tags button { flex: none; padding: .35rem .7rem; }
     table.st, table.st tbody, table.st tr.detail, table.st tr.detail td, table.st td.empty { display: block; }
     table.st thead { display: none; }
@@ -75,7 +76,7 @@
     table.st tr.row td.s { width: auto; padding: .1rem .45rem; border-radius: 4px; }
     table.st tr.row td.name { font-size: .95rem; font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
     td.name .chip { display: none; }
-    table.st tr.row:is(.ok, .unknown) td.dur, table.st tr.row:not(.ok, .unknown) td.since { display: block; color: var(--muted); }
+    table.st tr.row:is(.ok, .unknown) td.dur:not(.none), table.st tr.row:not(.ok, .unknown) td.since { display: block; color: var(--muted); }
     table.st tr.row:not(.ok, .unknown) td.msg { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
                       grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
     .facts { display: grid; grid-template-columns: auto 1fr; gap: .15rem .8rem; margin: 0 0 .8rem; font-size: .88rem; }
@@ -188,6 +189,9 @@ document.querySelectorAll('table.st th').forEach((th, i) => th.onclick = () => {
 const shownState = m => m.state !== 'fail' && m.failures > 0 ? 'warn' : m.state;
 
 const fmtMs = v => v == null ? '–' : (v < 10 ? v.toFixed(2) : Math.round(v)) + ' ms';
+// the response time only means something here (push measures nothing, cert/mqtt/systemd not what matters)
+const TIMED = ['ping', 'http', 'tcp', 'dns', 'ssh', 'script'];
+const latency = m => TIMED.includes(m.kind) && m.last_check && !(m.failures > 0) ? m.latency_ms : null;
 
 async function render() {
   try {
@@ -199,7 +203,7 @@ async function render() {
     const rank = { fail: 0, warn: 1, skipped: 2, unknown: 3, ok: 4 };
     const rankOf = m => rank[shownState(m)], top = m => Math.min(rankOf(m), 3);
     const keys = [rankOf, m => m.name, m => m.kind, m => -m.since, m => m.failures,
-                  m => uptime_24h[m.name], m => m.last_check && !(m.failures > 0) ? m.latency_ms : null, m => -m.last_check, m => m.msg];
+                  m => uptime_24h[m.name], latency, m => -m.last_check, m => m.msg];
     const cmp = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1
       : typeof a === 'string' ? a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' }) : (a > b) - (a < b);
     const [col, dir] = sortBy;
@@ -227,7 +231,7 @@ async function render() {
       }
       tr.append(td(state.toUpperCase(), 's ' + state), name, td(m.kind, 'k'), td(ago(m.since), 'num since'),
                 td(m.failures || '', 'num'), td(pct(uptime_24h[m.name]), 'num'),
-                td(m.last_check && !(m.failures > 0) ? fmtMs(m.latency_ms) : '–', 'num dur'), td(ago(m.last_check), 'num'), msg);
+                td(fmtMs(latency(m)), 'num dur' + (latency(m) == null ? ' none' : '')), td(ago(m.last_check), 'num'), msg);
       tr.onclick = () => { open = open === m.name ? null : m.name; load(); };
       rows.push(tr);
       if (open === m.name) rows.push(await detail(m, uptime_24h[m.name]));
@@ -397,6 +401,9 @@ async function detail(m, uptime) {
 }
 
 document.getElementById('q').oninput = load;
+// height of the sticky header for the sticky tag bar below it
+const header = document.querySelector('.top');
+new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', header.offsetHeight + 'px')).observe(header);
 document.getElementById('menuBtn').onclick = e =>
   e.currentTarget.ariaExpanded = document.querySelector('.top').classList.toggle('menu');
 load();
