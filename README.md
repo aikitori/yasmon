@@ -16,7 +16,9 @@ page and the configuration. The UI is in German.
 
 **Checks**
 - `ping` – real round-trip time, no root needed (uses the system `ping`)
-- `http` – status code (one or several, e.g. `200, 401`), optional text in the body, optional self-signed certificates
+- `http` – status code (one or several, e.g. `200, 401`), text that must or must not be in the body, maximum response
+  time, method, headers and body (e.g. a POST with a token), optional self-signed certificates
+- `dns` – a record (A, AAAA, CNAME, MX, TXT, …) resolves, optionally to an expected value and at a given DNS server
 - `tcp` – port reachable
 - `cert` – TLS certificate valid for the host and not expiring within *n* days (any port, e.g. 8883)
 - `mqtt` – one persistent connection per broker; watch a topic (wildcards allowed), read a JSON field and compare
@@ -30,6 +32,7 @@ page and the configuration. The UI is in German.
 **Behaviour**
 - Dependencies: if a router is down, the checks behind it are skipped instead of alerting one by one
 - Grace period: only fail after *n* failed checks in a row
+- Reminders: while a check stays FAIL, alert again after a time you set per check (e.g. `6h`)
 - Tags for filtering, a tag bar coloured by the worst state, bookmarkable filters (`/#tag=vpn`)
 - Checks can be disabled without deleting them
 
@@ -39,7 +42,7 @@ page and the configuration. The UI is in German.
 - Phone layout, installable as an app (PWA); needs HTTPS with a certificate the phone trusts, not the self-signed one
 - Web UI in English or German (toggle in the header)
 - Admin area protected by a token: create and edit checks in forms, tags as chips, name suggestions for
-  dependencies, sortable list, bulk edit (dependencies, tags, interval, … for many checks at once),
+  dependencies, sortable list, "Check now" with the result right away, bulk edit (dependencies, tags, interval, … for many checks at once),
   mass import from CSV (`;` or `,`, Excel-friendly)
 - Backup and restore of the whole database (checks, notifications, history) from the admin area
 - HTTP and HTTPS; without your own certificate yasmon creates a self-signed one and reuses it
@@ -142,8 +145,8 @@ curl -fsS -m 10 "https://yasmon.example.com/push/<token>?state=fail&msg=disk+ful
 backup.sh && curl -fsS -m 10 "https://yasmon.example.com/push/<token>"           # FAIL if the backup fails or never runs
 ```
 
-The check evaluates the last call at its normal interval, so a change shows up after one interval at most (a failure
-after *n* intervals with a grace period). Until the first call it is shown as skipped, for the maximum age at most.
+Every call is evaluated right away. A reported failure turns the check FAIL at once, without the grace period; a
+missing call is noticed at the check's interval. Until the first call it is shown as skipped, for the maximum age at most.
 
 The Healthchecks suffixes work too, so tools with a Healthchecks hook (e.g. borgmatic) can use the push URL as their
 ping URL: `/push/<token>/fail` reports a failure, `/push/<token>/<exit code>` reports OK for 0 and a failure otherwise,

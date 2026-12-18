@@ -19,9 +19,30 @@ pub enum Monitor {
         #[serde(default = "default_status")]
         status: Codes,
         contains: Option<String>,
+        /// FAIL if the body contains this text (e.g. "error")
+        not_contains: Option<String>,
         /// accept invalid/self-signed certificates
         #[serde(default)]
         insecure: bool,
+        /// GET (default), HEAD, POST, PUT, PATCH, DELETE or OPTIONS
+        method: Option<String>,
+        /// one "Name: Value" per line, e.g. Authorization
+        headers: Option<String>,
+        /// request body, e.g. JSON for POST
+        body: Option<String>,
+        /// FAIL if the response takes longer (ms)
+        max_ms: Option<u64>,
+    },
+    /// DNS record: resolvable, optionally with an expected value, optionally at a given server
+    Dns {
+        /// name to resolve, e.g. example.com
+        host: String,
+        /// A (default), AAAA, CNAME, MX, NS, TXT, PTR, SOA, SRV, CAA
+        record: Option<String>,
+        /// "192.0.2.53" or "192.0.2.53:5353"; empty = the system's resolver
+        server: Option<String>,
+        /// OK only if one of the answers is this value
+        expect: Option<String>,
     },
     /// TCP port reachable
     Tcp {
@@ -118,6 +139,7 @@ impl Monitor {
         match self {
             Monitor::Ping { .. } => "ping",
             Monitor::Http { .. } => "http",
+            Monitor::Dns { .. } => "dns",
             Monitor::Tcp { .. } => "tcp",
             Monitor::Cert { .. } => "cert",
             Monitor::Mqtt { .. } => "mqtt",
@@ -148,6 +170,17 @@ impl Monitor {
                 }
                 condition.as_deref().map_or(Ok(()), |c| parse_condition(c).map(|_| ()))
             }
+            Monitor::Http { method, headers, .. } => {
+                http_method(method.as_deref())?;
+                crate::sinks::header_map(headers.as_deref()).map(|_| ())
+            }
+            Monitor::Dns { host, record, server, .. } => {
+                if host.trim().is_empty() {
+                    return Err("host missing".into());
+                }
+                record_type(record.as_deref())?;
+                server.as_deref().map_or(Ok(()), |s| dns_server(s).map(|_| ()))
+            }
             Monitor::Systemd { unit } if unit.trim().is_empty() || unit.starts_with('-') => {
                 Err(format!("unit '{unit}' is invalid"))
             }
@@ -173,8 +206,24 @@ impl Monitor {
         let plain = |r: Result<String, String>| r.map(|m| (m, None));
         match self {
             Monitor::Ping { host } => ping(host, timeout).await,
-            Monitor::Http { url, status, contains, insecure } => {
-                plain(http(url, status, contains.as_deref(), *insecure, timeout).await)
+            Monitor::Http { url, status, contains, not_contains, insecure, method, headers, body, max_ms } => {
+                let req = HttpReq {
+                    url,
+                    method: method.as_deref(),
+                    headers: headers.as_deref(),
+                    body: body.as_deref(),
+                    insecure: *insecure,
+                };
+                let want = HttpWant {
+                    status,
+                    contains: contains.as_deref(),
+                    not_contains: not_contains.as_deref(),
+                    max_ms: *max_ms,
+                };
+                http(&req, &want, timeout).await
+            }
+            Monitor::Dns { host, record, server, expect } => {
+                plain(dns(host, record.as_deref(), server.as_deref(), expect.as_deref(), timeout).await)
             }
             Monitor::Tcp { host, port } => plain(tcp(host, *port).await),
             Monitor::Cert { host, port, warn_days } => plain(cert(host, *port, *warn_days).await),
@@ -241,33 +290,138 @@ async fn ping(host: &str, timeout: Duration) -> Result<(String, Option<f64>), St
     let stdout = String::from_utf8_lossy(&out.stdout);
     if out.status.success() {
         let rtt = stdout.split("time=").nth(1).and_then(|s| s.split_whitespace().next());
-        return Ok((rtt.map_or("erreichbar".into(), |t| format!("rtt {t} ms")), rtt.and_then(|t| t.parse().ok())));
+        return Ok((rtt.map_or("reachable".into(), |t| format!("rtt {t} ms")), rtt.and_then(|t| t.parse().ok())));
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let last = stderr.lines().chain(stdout.lines()).rfind(|l| !l.trim().is_empty());
     Err(last.unwrap_or("no reply").trim().to_string())
 }
 
-async fn http(
-    url: &str,
-    want: &Codes,
-    contains: Option<&str>,
+struct HttpReq<'a> {
+    url: &'a str,
+    method: Option<&'a str>,
+    headers: Option<&'a str>,
+    body: Option<&'a str>,
     insecure: bool,
-    timeout: Duration,
-) -> Result<String, String> {
-    let client = if insecure { insecure_http() } else { crate::http() };
-    let r = client.get(url).timeout(timeout).send().await.map_err(|e| chain(&e))?;
-    let code = r.status().as_u16();
-    if !want.contains(code) {
-        return Err(format!("HTTP {code}, erwartet {}", want.show()));
+}
+
+struct HttpWant<'a> {
+    status: &'a Codes,
+    contains: Option<&'a str>,
+    not_contains: Option<&'a str>,
+    max_ms: Option<u64>,
+}
+
+fn http_method(m: Option<&str>) -> Result<reqwest::Method, String> {
+    let m = m.map(str::trim).filter(|m| !m.is_empty()).unwrap_or("GET").to_uppercase();
+    match m.as_str() {
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" => Ok(m.parse().unwrap()),
+        _ => Err(format!("method '{m}' is invalid")),
     }
-    if let Some(c) = contains {
+}
+
+/// The time counts until the body is read (if a text has to be checked), like a browser would wait.
+async fn http(req: &HttpReq<'_>, want: &HttpWant<'_>, timeout: Duration) -> Result<(String, Option<f64>), String> {
+    let client = if req.insecure { insecure_http() } else { crate::http() };
+    let mut rb = client
+        .request(http_method(req.method)?, req.url)
+        .headers(crate::sinks::header_map(req.headers)?)
+        .timeout(timeout);
+    if let Some(b) = req.body.filter(|b| !b.is_empty()) {
+        rb = rb.body(b.to_string());
+    }
+    let t0 = Instant::now();
+    let r = rb.send().await.map_err(|e| chain(&e))?;
+    let code = r.status().as_u16();
+    if !want.status.contains(code) {
+        return Err(format!("HTTP {code}, expected {}", want.status.show()));
+    }
+    if want.contains.is_some() || want.not_contains.is_some() {
         let body = r.text().await.map_err(|e| chain(&e))?;
-        if !body.contains(c) {
+        if let Some(c) = want.contains.filter(|c| !body.contains(c)) {
             return Err(format!("'{c}' not in body"));
         }
+        if let Some(c) = want.not_contains.filter(|c| body.contains(c)) {
+            return Err(format!("'{c}' in body"));
+        }
     }
-    Ok(format!("HTTP {code}"))
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if let Some(max) = want.max_ms.filter(|m| ms > *m as f64) {
+        return Err(format!("HTTP {code}, slow: {ms:.0} ms (max {max} ms)"));
+    }
+    Ok((format!("HTTP {code}"), Some(ms)))
+}
+
+fn record_type(r: Option<&str>) -> Result<hickory_resolver::proto::rr::RecordType, String> {
+    use hickory_resolver::proto::rr::RecordType::*;
+    let r = r.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("A").to_uppercase();
+    let t = r.parse().map_err(|_| format!("record type '{r}' is invalid"))?;
+    match t {
+        A | AAAA | CNAME | MX | NS | TXT | PTR | SOA | SRV | CAA => Ok(t),
+        _ => Err(format!("record type '{r}' is not supported")),
+    }
+}
+
+fn dns_server(s: &str) -> Result<std::net::SocketAddr, String> {
+    let s = s.trim();
+    s.parse()
+        .or_else(|_| s.parse::<std::net::IpAddr>().map(|ip| (ip, 53).into()))
+        .map_err(|_| format!("server '{s}' is not an IP address (optionally with :port)"))
+}
+
+/// Answers in the zone file notation without the trailing dot of names ("10 mail.example.com").
+async fn dns(
+    host: &str,
+    record: Option<&str>,
+    server: Option<&str>,
+    expect: Option<&str>,
+    timeout: Duration,
+) -> Result<String, String> {
+    use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+    use hickory_resolver::net::runtime::TokioRuntimeProvider;
+    use hickory_resolver::{Resolver, TokioResolver};
+    let rtype = record_type(record)?;
+    // a new resolver per check: no cache, so every check really asks
+    let mut b = match server.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => {
+            let addr = dns_server(s)?;
+            let mut ns = NameServerConfig::udp_and_tcp(addr.ip());
+            ns.connections.iter_mut().for_each(|c| c.port = addr.port());
+            TokioResolver::builder_with_config(
+                ResolverConfig::from_name_servers(vec![ns]),
+                TokioRuntimeProvider::default(),
+            )
+        }
+        None => Resolver::builder_tokio().map_err(|e| format!("resolver: {e}"))?,
+    };
+    let o = b.options_mut();
+    o.cache_size = 0;
+    o.timeout = timeout;
+    o.attempts = 1;
+    let resolver = b.build().map_err(|e| format!("resolver: {e}"))?;
+    // FQDN: no search domains from resolv.conf
+    let name = format!("{}.", host.trim().trim_end_matches('.'));
+    let lookup = resolver.lookup(name.as_str(), rtype).await.map_err(|e| match () {
+        _ if e.is_nx_domain() => format!("{} does not exist (NXDOMAIN)", host.trim()),
+        _ if e.is_no_records_found() => format!("no {rtype} record"),
+        _ => e.to_string(),
+    })?;
+    let answers: Vec<String> = lookup
+        .answers()
+        .iter()
+        .filter(|r| r.record_type() == rtype)
+        .map(|r| r.data.to_string().trim_end_matches('.').to_string())
+        .collect();
+    if answers.is_empty() {
+        return Err(format!("no {rtype} record"));
+    }
+    let shown = answers.join(", ");
+    match expect.map(|e| e.trim().trim_end_matches('.')).filter(|e| !e.is_empty()) {
+        Some(e) if !answers.iter().any(|a| a.eq_ignore_ascii_case(e) || a.trim_matches('"') == e) => {
+            Err(format!("{shown} – expected {e}"))
+        }
+        _ => Ok(shown),
+    }
 }
 
 fn insecure_http() -> &'static reqwest::Client {
@@ -277,7 +431,7 @@ fn insecure_http() -> &'static reqwest::Client {
 
 async fn tcp(host: &str, port: u16) -> Result<String, String> {
     tokio::net::TcpStream::connect((host, port)).await.map_err(|e| chain(&e))?;
-    Ok(format!("Port {port} offen"))
+    Ok(format!("port {port} open"))
 }
 
 async fn cert(host: &str, port: u16, warn_days: i64) -> Result<String, String> {
@@ -432,7 +586,7 @@ fn evaluate(
     if !st.connected {
         return Err(if st.err.is_empty() { "connecting…".into() } else { format!("not connected: {}", st.err) });
     }
-    let Some(t) = topic else { return Ok("verbunden".into()) };
+    let Some(t) = topic else { return Ok("connected".into()) };
     let Some((at, real_topic, payload)) = st.filters.get(t).cloned().flatten() else {
         return Err(format!("no message on {t} yet"));
     };
@@ -442,7 +596,7 @@ fn evaluate(
     }
     let value = extract(&payload, field).map_err(|e| format!("{real_topic}: {e}"))?;
     match condition {
-        Some(c) if !compare(&value, c)? => Err(format!("{real_topic}: {value} – erwartet {c}")),
+        Some(c) if !compare(&value, c)? => Err(format!("{real_topic}: {value} – expected {c}")),
         _ => Ok(format!("{real_topic}: {value}")),
     }
 }
@@ -590,6 +744,21 @@ pub fn chain(e: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_and_dns_fields() {
+        assert_eq!(http_method(None).unwrap(), reqwest::Method::GET);
+        assert_eq!(http_method(Some(" post ")).unwrap(), reqwest::Method::POST);
+        assert!(http_method(Some("BREW")).is_err());
+        assert_eq!(record_type(None).unwrap().to_string(), "A");
+        assert_eq!(record_type(Some("mx")).unwrap().to_string(), "MX");
+        assert!(record_type(Some("AXFR")).is_err());
+        assert!(record_type(Some("nope")).is_err());
+        assert_eq!(dns_server("9.9.9.9").unwrap().to_string(), "9.9.9.9:53");
+        assert_eq!(dns_server("192.168.1.1:5353").unwrap().port(), 5353);
+        assert_eq!(dns_server("[2620:fe::fe]:53").unwrap().port(), 53);
+        assert!(dns_server("dns.example.com").is_err());
+    }
 
     #[test]
     fn push_states() {

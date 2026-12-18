@@ -388,6 +388,7 @@ mod tests {
             failures: 0,
             latency_ms: 1.0,
             tags: vec![],
+            runs: 0,
         };
         for t in [100, 3700, 7300] {
             db.record(&st("a", t), false).unwrap();

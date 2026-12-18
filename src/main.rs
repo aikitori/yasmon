@@ -5,7 +5,7 @@ mod web;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::task::JoinHandle;
@@ -83,6 +83,9 @@ pub struct MonitorCfg {
     disabled: bool,
     /// notification channels for this check; missing = the default channels, empty = none
     notify: Option<Vec<String>>,
+    /// while FAIL: alert again after this time (empty = only once)
+    #[serde(default, with = "humantime_serde")]
+    repeat: Option<Duration>,
     #[serde(flatten)]
     check: monitors::Monitor,
 }
@@ -186,6 +189,9 @@ pub struct Status {
     pub failures: u32,
     pub latency_ms: f64,
     pub tags: Vec<String>,
+    /// counts the runs, lets "Check now" see that its check has run
+    #[serde(skip)]
+    pub runs: u64,
 }
 
 pub enum Outcome {
@@ -223,6 +229,12 @@ fn apply(st: &mut Status, outcome: Outcome, fail_after: u32, now: u64) -> bool {
     new != old && (new == State::Fail || (old == State::Fail && new == State::Ok))
 }
 
+/// Reminder while a check stays FAIL. Counts from the last alert, or from the start of the failure
+/// (after a reload of the checks the task is new, the failure is not).
+fn remind(st: &Status, repeat: Option<u64>, last_alert: u64, now: u64) -> bool {
+    st.state == State::Fail && repeat.is_some_and(|r| now.saturating_sub(last_alert.max(st.since)) >= r)
+}
+
 type Shared = Arc<RwLock<Vec<Status>>>;
 
 /// One generation of running checks: their state and their tasks.
@@ -230,8 +242,10 @@ type Shared = Arc<RwLock<Vec<Status>>>;
 struct Live {
     status: Shared,
     tasks: Vec<JoinHandle<()>>,
-    /// tokens accepted by /push (also of disabled checks: the sender should not get errors)
-    push_tokens: HashSet<String>,
+    /// tokens accepted by /push (also of disabled checks: the sender should not get errors) -> check name
+    push_tokens: HashMap<String, String>,
+    /// per running check: wakes it up for an immediate check ("Check now", a push arrived)
+    wake: HashMap<String, Arc<tokio::sync::Notify>>,
 }
 
 pub fn now() -> u64 {
@@ -267,11 +281,34 @@ impl App {
     /// Stores a call of /push/<token>; false = unknown token. The check itself picks it up on its next run.
     /// state None (/start, /log) only confirms the token and changes nothing.
     pub fn push(&self, token: &str, state: Option<monitors::PushState>, msg: &str) -> Result<bool, String> {
-        if !self.live.read().unwrap().push_tokens.contains(token) {
-            return Ok(false);
-        }
+        let Some(name) = self.live.read().unwrap().push_tokens.get(token).cloned() else { return Ok(false) };
         let Some(state) = state else { return Ok(true) };
-        self.db.save_push(token, &monitors::Push { ts: now(), state, msg: msg.into() }).map(|_| true)
+        self.db.save_push(token, &monitors::Push { ts: now(), state, msg: msg.into() })?;
+        self.wake(&name); // evaluate right away instead of at the next interval
+        Ok(true)
+    }
+
+    /// Runs a check right away; false = no such (enabled) check.
+    pub fn wake(&self, name: &str) -> bool {
+        self.live.read().unwrap().wake.get(name).map(|n| n.notify_one()).is_some()
+    }
+
+    /// "Check now": runs the check and returns its new status (or None after the timeout).
+    pub async fn check_now(&self, name: &str) -> Option<Option<Status>> {
+        let runs = |app: &Self| app.status().into_iter().find(|s| s.name == name).map(|s| s.runs);
+        let before = runs(self)?;
+        if !self.wake(name) {
+            return None;
+        }
+        let until = Instant::now() + self.defaults.timeout.max(Duration::from_secs(60)) + Duration::from_secs(5);
+        while Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let s = self.status().into_iter().find(|s| s.name == name);
+            if s.as_ref().is_some_and(|s| s.runs != before) {
+                return Some(s);
+            }
+        }
+        Some(None)
     }
 
     /// Validates, stores and restarts the checks. On error everything stays as it was.
@@ -291,9 +328,9 @@ impl App {
     }
 
     fn start(self: &Arc<Self>, cfgs: Vec<MonitorCfg>) {
-        let push_tokens: HashSet<String> =
-            cfgs.iter().filter_map(|m| m.check.push_token()).map(str::to_string).collect();
-        if let Err(e) = self.db.retain_pushes(&push_tokens) {
+        let push_tokens: HashMap<String, String> =
+            cfgs.iter().filter_map(|m| Some((m.check.push_token()?.to_string(), m.name.clone()))).collect();
+        if let Err(e) = self.db.retain_pushes(&push_tokens.keys().cloned().collect()) {
             eprintln!("db (push): {e}");
         }
         // a dependency on a disabled check counts as "not down"
@@ -315,6 +352,7 @@ impl App {
                     failures: 0,
                     latency_ms: 0.0,
                     tags: m.tags.clone(),
+                    runs: 0,
                 },
             })
             .collect();
@@ -322,16 +360,21 @@ impl App {
         let shared: Shared = Arc::new(RwLock::new(status));
         // spread the start over up to 10 s instead of all checks in the same second
         let n = cfgs.len().max(1) as u32;
+        let wake: HashMap<String, Arc<tokio::sync::Notify>> =
+            cfgs.iter().map(|m| (m.name.clone(), Arc::default())).collect();
         let tasks = cfgs
             .into_iter()
             .enumerate()
-            .map(|(i, m)| tokio::spawn(run(i, m, Duration::from_secs(10) * i as u32 / n, shared.clone(), self.clone())))
+            .map(|(i, m)| {
+                let delay = Duration::from_secs(10) * i as u32 / n;
+                tokio::spawn(run(i, delay, wake[&m.name].clone(), m, shared.clone(), self.clone()))
+            })
             .collect();
         let mut live = self.live.write().unwrap();
         for t in live.tasks.drain(..) {
             t.abort();
         }
-        *live = Live { status: shared, tasks, push_tokens };
+        *live = Live { status: shared, tasks, push_tokens, wake };
     }
 }
 
@@ -347,20 +390,32 @@ fn down_dependency(depends: &[String], all: &[Status]) -> Option<String> {
         .cloned()
 }
 
-async fn run(idx: usize, m: MonitorCfg, delay: Duration, state: Shared, app: Arc<App>) {
+async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: MonitorCfg, state: Shared, app: Arc<App>) {
     let d = &app.defaults;
     let timeout = m.timeout.unwrap_or(d.timeout);
     let fail_after = m.fail_after.unwrap_or(d.fail_after).max(1);
+    let repeat = m.repeat.filter(|r| !r.is_zero()).map(|r| r.as_secs());
+    let mut last_alert = 0; // unix time of the last FAIL alert of this task
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + delay, m.interval.unwrap_or(d.interval));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = wake.notified() => {}
+        }
+        let mut fail_after = fail_after;
         let down_dep = down_dependency(&m.depends, &state.read().unwrap());
         let t0 = Instant::now();
         let (outcome, measured_ms) = match (down_dep, &m.check) {
             (Some(dep), _) => (Outcome::Skipped(format!("skipped: '{dep}' is down")), None),
             (None, monitors::Monitor::Push { token, max_age }) => match app.db.last_push(token, now()) {
-                Ok(last) => (monitors::push(&last, *max_age, now()), Some(0.0)),
+                Ok(last) => {
+                    // a reported failure is meant: no grace period
+                    if last.state == monitors::PushState::Fail {
+                        fail_after = 1;
+                    }
+                    (monitors::push(&last, *max_age, now()), Some(0.0))
+                }
                 Err(e) => (Outcome::Fail(format!("db: {e}")), None),
             },
             (None, _) => match tokio::time::timeout(timeout, m.check.check(timeout)).await {
@@ -377,6 +432,11 @@ async fn run(idx: usize, m: MonitorCfg, delay: Duration, state: Shared, app: Arc
             let st = &mut s[idx];
             let before = st.state;
             let alert = apply(st, outcome, fail_after, now());
+            st.runs += 1;
+            let alert = alert || remind(st, repeat, last_alert, now());
+            if alert && st.state == State::Fail {
+                last_alert = now();
+            }
             if !failed {
                 let ms = measured_ms.unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0);
                 st.latency_ms = (ms * 1000.0).round() / 1000.0;
@@ -468,6 +528,7 @@ mod tests {
             failures: 0,
             latency_ms: 0.0,
             tags: vec![],
+            runs: 0,
         };
         assert!(!apply(&mut s, Outcome::Ok("".into()), 2, 1)); // start OK: no alert
         assert!(!apply(&mut s, Outcome::Fail("".into()), 2, 2)); // grace period
@@ -483,6 +544,29 @@ mod tests {
     }
 
     #[test]
+    fn reminders() {
+        let mut s = Status {
+            name: "x".into(),
+            kind: "ping",
+            state: State::Fail,
+            msg: String::new(),
+            last_check: 0,
+            since: 1000,
+            failures: 3,
+            latency_ms: 0.0,
+            tags: vec![],
+            runs: 0,
+        };
+        assert!(!remind(&s, None, 0, 99_999)); // no repeat set
+        assert!(!remind(&s, Some(3600), 1000, 4599));
+        assert!(remind(&s, Some(3600), 1000, 4600));
+        assert!(!remind(&s, Some(3600), 4600, 8000)); // counts from the last reminder
+        assert!(!remind(&s, Some(3600), 0, 4000)); // new task after a reload: from `since`
+        s.state = State::Ok;
+        assert!(!remind(&s, Some(3600), 0, 99_999));
+    }
+
+    #[test]
     fn dependencies() {
         let st = |name: &str, state, failures| Status {
             name: name.into(),
@@ -494,6 +578,7 @@ mod tests {
             failures,
             latency_ms: 0.0,
             tags: vec![],
+            runs: 0,
         };
         let all = [
             st("ok", State::Ok, 0),
@@ -543,6 +628,20 @@ mod tests {
         assert!(parse_monitors(&[push("a", "0123456789/abcdef")]).is_err());
         let same = [push("a", "0123456789abcdef"), push("b", "0123456789abcdef")];
         assert!(parse_monitors(&same).err().unwrap().contains("token"));
+        let h = |extra: Value| {
+            let mut v = json!({"name": "h", "type": "http", "url": "u"});
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            parse_monitors(&[v])
+        };
+        assert!(h(json!({"method": "post", "headers": "X-A: 1\nX-B: 2", "body": "{}", "max_ms": 500})).is_ok());
+        assert!(h(json!({"method": "FETCH"})).is_err());
+        assert!(h(json!({"headers": "no colon"})).is_err());
+        let d = |v: Value| parse_monitors(&[v]);
+        assert!(
+            d(json!({"name": "d", "type": "dns", "host": "example.com", "record": "MX", "server": "9.9.9.9"})).is_ok()
+        );
+        assert!(d(json!({"name": "d", "type": "dns", "host": "example.com", "server": "resolver.lan"})).is_err());
+        assert!(d(json!({"name": "d", "type": "dns", "host": " "})).is_err());
         assert!(parse_monitors(&[json!({"name": "a", "type": "http"})]).err().unwrap().contains("url"));
     }
 }

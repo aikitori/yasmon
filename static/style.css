@@ -94,3 +94,13 @@ code { font-family: ui-monospace, monospace; font-size: .85em; background: var(-
 /* Tags */
 .chip { display: inline-block; font-size: .7rem; padding: 0 .45rem; border-radius: 999px; line-height: 1.5;
         background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
+
+/* tag bar (status page and admin) like Healthchecks: square boxes, colour = worst state */
+.tags { display: flex; flex-wrap: wrap; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.tags:empty { display: none; }
+.tags button { padding: .12rem .45rem; font-size: .8rem; border-radius: 3px; line-height: 1.35;
+               background: var(--idle-bg); border: 1px solid var(--line); color: var(--text); }
+.tags button.warn { background: #f0ad4e; border-color: #f0ad4e; color: #1c1c1c; }
+.tags button.fail { background: #d9534f; border-color: #d9534f; color: #fff; }
+.tags button.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
+.tags.filtering button:not(.on) { opacity: .45; }

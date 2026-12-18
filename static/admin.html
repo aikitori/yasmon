@@ -31,6 +31,8 @@
                    border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
   .grid .hint { grid-column: 2; margin: -.3rem 0 0; font-size: .8rem; }
   .grid details.hint summary { font-size: .8rem; }
+  .warnline { grid-column: 2; margin: -.3rem 0 0; font-size: .8rem; font-weight: 500; color: #d97706; }
+  .warnline:empty { display: none; }
   .grid pre.example { font-size: .78rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-x: auto; }
   .grid .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: .3rem 0; }
   .login { max-width: 420px; margin: 4rem auto; }
@@ -55,6 +57,7 @@
   #bulkValue { flex: 1; min-width: 16rem; }
   td.sel, th.sel { width: 1.5rem; }
   details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  #checks .tags { border: 1px solid var(--line); border-radius: 8px; margin-bottom: .8rem; padding: .5rem .6rem; }
   footer.foot { padding: 1.5rem 1rem; text-align: center; font-size: .8rem; }
   footer.foot a { color: inherit; }
   details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
@@ -89,6 +92,7 @@
     <a href="#backup" id="tab-backup">Backup</a>
   </nav>
   <section id="checks">
+  <nav class="tags" id="tags" aria-label="Filter by tag"></nav>
   <div class="toolbar">
     <h1 class="sr-only">Checks</h1>
     <input id="q" type="text" placeholder="Search…" aria-label="Filter checks" style="max-width:220px">
@@ -185,6 +189,7 @@
             <option value="change">State change (FAIL and back to OK)</option>
             <option value="every">every check (logger)</option>
           </select>
+          <p id="s_everyWarn" class="warnline" role="status"></p>
           <label for="s_default">Default channel</label>
           <label class="check"><input id="s_default" type="checkbox"> <span class="muted">used for checks without their own selection</span></label>
           <label for="s_disabled">Disabled</label>
@@ -233,6 +238,7 @@ const COMMON = [
   ['interval', 'dur', 'Interval', 'default from yasmon.toml, e.g. 60s'],
   ['timeout', 'dur', 'Timeout', 'e.g. 10s'],
   ['fail_after', 'num', 'FAIL after n failures', '1'],
+  ['repeat', 'dur', 'Remind while FAIL', 'empty = alert once; e.g. 30m, 6h, 1d'],
   ['depends', 'list', 'Depends on', 'names, comma-separated'],
   ['tags', 'list', 'Tags', 'e.g. vpn, customer-a'],
   ['notify', 'list', 'Notifications', ''],
@@ -241,7 +247,15 @@ const COMMON = [
 const TYPES = {
   ping: [['host', 'text', 'Host', '192.168.1.1']],
   http: [['url', 'text', 'URL', 'https://…'], ['status', 'nums', 'Expected status', '200 or 200, 401'],
-         ['contains', 'text', 'Body contains', 'optional'], ['insecure', 'bool', 'Skip certificate check', '']],
+         ['contains', 'text', 'Body contains', 'optional'], ['not_contains', 'text', 'Body must not contain', 'optional, e.g. error'],
+         ['max_ms', 'num', 'Max. response time (ms)', 'optional, e.g. 2000'],
+         ['method', 'text', 'Method', 'GET; or HEAD, POST, PUT …'],
+         ['headers', 'text', 'Headers', 'optional; Authorization: Bearer …, one header per line'],
+         ['body', 'text', 'Request body', 'optional, e.g. JSON for POST'],
+         ['insecure', 'bool', 'Skip certificate check', '']],
+  dns: [['host', 'text', 'Host name', 'example.com'], ['record', 'text', 'Record type', 'A; or AAAA, CNAME, MX, NS, TXT …'],
+        ['expect', 'text', 'Expected value', 'optional, e.g. 192.0.2.10'],
+        ['server', 'text', 'DNS server', 'empty = system resolver; e.g. 9.9.9.9 or 192.168.1.1:53']],
   tcp: [['host', 'text', 'Host', 'mqtt.example.com'], ['port', 'num', 'Port', '8883']],
   cert: [['host', 'text', 'Host', 'example.com'], ['port', 'num', 'Port', '443'],
          ['warn_days', 'num', 'Warn days before expiry', '14']],
@@ -328,6 +342,8 @@ function target(m) {
   if (m.type === 'mqtt') return `${m.host}:${m.port || 1883}${m.topic ? ' · ' + m.topic : ''}${m.condition ? ' ' + m.condition : ''}`;
   const cmd = m.command && (m.interpreter ? `${m.interpreter}: ` : '') + m.command;
   if (m.type === 'ssh') return `${m.target}${m.port ? ':' + m.port : ''} · ${cmd}`;
+  if (m.type === 'dns') return `${(m.record || 'A').toUpperCase()} ${m.host}${m.server ? ' @' + m.server : ''}${m.expect ? ' = ' + m.expect : ''}`;
+  if (m.type === 'http' && m.method && m.method.toUpperCase() !== 'GET') return `${m.method.toUpperCase()} ${m.url}`;
   if (m.type === 'push') return `≤ ${m.max_age}`; // the token is a secret
   const t = m.url || m.host || m.unit || cmd || '';
   return m.port ? `${t}:${m.port}` : t;
@@ -338,7 +354,8 @@ const button = (text, cls, onclick) => { const b = el('button', cls, text); b.ty
 
 function render() {
   const q = $('q').value.trim().toLowerCase();
-  const shown = monitors.filter(m => !q || `${m.name} ${m.type} ${target(m)} ${(m.depends || []).join(' ')} ${(m.tags || []).join(' ')}`.toLowerCase().includes(q));
+  renderTags();
+  const shown = monitors.filter(m => !tag || (m.tags || []).includes(tag)).filter(m => !q || `${m.name} ${m.type} ${target(m)} ${(m.depends || []).join(' ')} ${(m.tags || []).join(' ')}`.toLowerCase().includes(q));
   const ths = document.querySelectorAll('#checks th.sortable');
   ths.forEach((th, i) => th.ariaSort = sortBy && sortBy[0] === i ? (sortBy[1] > 0 ? 'ascending' : 'descending') : null);
   if (sortBy) {
@@ -349,7 +366,7 @@ function render() {
       return dir * (typeof x === 'string' ? natural(x, y) : x - y);
     });
   }
-  $('count').textContent = q ? T('{n} of {m}', { n: shown.length, m: monitors.length }) : `(${monitors.length})`;
+  $('count').textContent = q || tag ? T('{n} of {m}', { n: shown.length, m: monitors.length }) : `(${monitors.length})`;
   $('rows').replaceChildren(...shown.map(m => {
     const tr = el('tr');
     if (m.disabled) tr.style.opacity = .55;
@@ -361,9 +378,16 @@ function render() {
     const name = el('td');
     name.append(el('strong', '', m.name), ' ', el('span', 'tag', m.type));
     if (m.disabled) name.append(' ', el('span', 'tag', T('disabled')));
-    for (const t of m.tags || []) name.append(' ', el('span', 'chip', t));
+    for (const t of m.tags || []) {
+      const c = el('span', 'chip', t);
+      c.style.cursor = 'pointer';
+      c.onclick = () => setTag(t === tag ? '' : t);
+      name.append(' ', c);
+    }
     const actions = el('td', 'actions');
-    actions.append(button(T('Edit'), 'ghost', () => openEditor(m)), ' ', button(T('Delete'), 'danger ghost', () => del(m.name)));
+    const now = button(T('Check now'), 'ghost', () => checkNow(m.name, now));
+    now.disabled = !!m.disabled;
+    actions.append(now, ' ', button(T('Edit'), 'ghost', () => openEditor(m)), ' ', button(T('Delete'), 'danger ghost', () => del(m.name)));
     tr.append(sel, name, el('td', 'target', target(m)), el('td', 'muted', m.interval || T('default')),
               el('td', 'muted', (m.depends || []).join(', ') || '–'), actions);
     return tr;
@@ -374,6 +398,27 @@ function render() {
   $('bulkCount').textContent = T('{n} selected:', { n: selected.size });
   if (!monitors.length) $('rows').innerHTML = '<tr><td colspan="6" class="empty"></td></tr>';
   if (!monitors.length) $('rows').querySelector('td').textContent = T('No checks yet – use "+ New check" or import a CSV.');
+}
+
+// Tag bar: click filters the list (together with the search), again = all; kept for the next visit
+let tag = localStorage.getItem('yasmon_admin_tag') || '';
+function setTag(t) {
+  tag = t;
+  t ? localStorage.setItem('yasmon_admin_tag', t) : localStorage.removeItem('yasmon_admin_tag');
+  render();
+}
+function renderTags() {
+  const count = new Map();
+  for (const m of monitors) for (const t of m.tags || []) count.set(t, (count.get(t) || 0) + 1);
+  if (tag && !count.has(tag)) tag = ''; // tag no longer used
+  const bar = $('tags');
+  bar.classList.toggle('filtering', !!tag);
+  bar.replaceChildren(...[...count.keys()].sort(natural).map(t => {
+    const b = button(t, t === tag ? 'on' : '', () => setTag(t === tag ? '' : t));
+    b.title = T('{n} checks', { n: count.get(t) });
+    b.setAttribute('aria-pressed', t === tag);
+    return b;
+  }));
 }
 
 // Sorting: click = ascending, again = descending, third time = stored order
@@ -396,6 +441,7 @@ function openEditor(m) {
   $('editorTitle').textContent = m ? T('Edit "{name}"', { name: m.name }) : T('New check');
   $('editor').hidden = false;
   buildFields(m ? m.type : 'ping', m || {});
+  updateRepeatWarning();
   $('editor').scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -457,7 +503,7 @@ function buildFields(type, values) {
   const g = $('fields'); g.replaceChildren();
   const typeSel = document.createElement('select'); typeSel.id = 'f_type';
   for (const t of Object.keys(TYPES)) typeSel.add(new Option(t, t, false, t === type));
-  typeSel.onchange = () => buildFields(typeSel.value, collect(true));
+  typeSel.onchange = () => { buildFields(typeSel.value, collect(true)); updateRepeatWarning(); };
   const tl = document.createElement('label'); tl.textContent = T('Type'); tl.htmlFor = 'f_type';
   g.append(tl, typeSel);
   for (const [key, kind, label, ph] of fieldsOf(type)) {
@@ -470,14 +516,16 @@ function buildFields(type, values) {
     if (key === 'notify') { g.append(l, chipInput(key, values.notify?.length === 0 ? ['none'] : values.notify, SUGGEST.notify, notifyHint())); continue; }
     if (kind === 'list') { g.append(l, chipInput(key, values[key], SUGGEST[key], T(ph))); continue; }
     // commands may span several lines (sh runs them one after another)
-    const i = document.createElement(key === 'command' ? 'textarea' : 'input');
+    const multi = ['command', 'headers', 'body'].includes(key);
+    const i = document.createElement(multi ? 'textarea' : 'input');
     i.id = 'f_' + key; i.dataset.key = key; i.dataset.kind = kind;
-    if (key === 'command') { i.rows = 4; i.spellcheck = false; }
+    if (multi) { i.rows = key === 'command' ? 4 : 2; i.spellcheck = false; }
     else i.type = kind === 'bool' ? 'checkbox' : 'text';
     if (kind === 'bool') i.checked = !!values[key];
     else { i.placeholder = T(ph); i.value = fromValue(kind, values[key]); }
     if (key === 'name') i.required = true;
     g.append(l, i);
+    if (key === 'repeat') { const w = el('p', 'warnline'); w.id = 'repeatWarn'; w.setAttribute('role', 'status'); g.append(w); }
     if (key === 'command') g.append(el('p', 'hint muted', T(type === 'ssh' ? HELP_SSH : HELP_SCRIPT)), exampleBox(type));
   }
 }
@@ -556,16 +604,57 @@ function collect(lenient) {
   return m;
 }
 
+// ---------- Warnings about too many notifications (email in particular) ----------
+
+// reminders per day while FAIL; they come with a check, so the interval is the lower bound
+function remindersPerDay(m) {
+  const r = seconds(m.repeat || ''), i = m.interval ? seconds(m.interval) : 0;
+  return r > 0 ? Math.floor(86400 / Math.max(r, i || 0)) : 0;
+}
+// email channels a check notifies: its own selection, else the default channels
+const emailSinksOf = m => (m.notify ?? defaultSinks()).map(n => sinks.find(s => s.name === n))
+  .filter(s => s && s.type === 'email' && !s.disabled).map(s => s.name);
+const TOO_MANY = 24; // per day: hourly or more often
+
+function repeatWarning(m) {
+  const n = remindersPerDay(m);
+  if (n < TOO_MANY) return '';
+  const mail = emailSinksOf(m);
+  return mail.length
+    ? T('⚠ Up to {n} reminder emails per day while FAIL (to {sinks}). Better 6h or more.', { n, sinks: mail.join(', ') })
+    : T('⚠ Up to {n} reminders per day while FAIL.', { n });
+}
+function updateRepeatWarning() {
+  const w = $('repeatWarn');
+  if (w) w.textContent = repeatWarning(collect(true));
+}
+// the chips change on click, the text fields on input
+$('fields').addEventListener('input', updateRepeatWarning);
+$('fields').addEventListener('click', () => setTimeout(updateRepeatWarning));
+
 async function save(ev) {
   ev.preventDefault();
   try {
     const m = collect(false);
+    const n = remindersPerDay(m), mail = emailSinksOf(m);
+    if (n >= TOO_MANY && mail.length
+        && !confirm(T('"{name}" would send up to {n} reminder emails per day while FAIL (to {sinks}). Save anyway?',
+                      { name: m.name, n, sinks: mail.join(', ') }))) return;
     if (editing === null) await api('POST', 'monitors', m);
     else await api('PUT', 'monitors/' + encodeURIComponent(editing), m);
     $('editor').hidden = true;
     show(T('"{name}" saved', { name: m.name }), true);
     await load();
   } catch (e) { show(e.message); }
+}
+
+async function checkNow(name, b) {
+  b.disabled = true; b.textContent = T('checking…');
+  try {
+    const s = await api('POST', 'monitors/' + encodeURIComponent(name) + '/check');
+    show(`${name}: ${s.state.toUpperCase()}${s.msg ? ' – ' + s.msg : ''}`, s.state === 'ok');
+  } catch (e) { show(e.message); }
+  finally { b.disabled = false; b.textContent = T('Check now'); }
 }
 
 async function del(name) {
@@ -576,7 +665,7 @@ async function del(name) {
 
 // ---------- Bulk edit: change the selected checks, saved through the import (all or nothing) ----------
 
-const BULK = ['depends', 'tags', 'notify', 'interval', 'timeout', 'fail_after', 'disabled'];
+const BULK = ['depends', 'tags', 'notify', 'repeat', 'interval', 'timeout', 'fail_after', 'disabled'];
 const bulkField = () => { const key = $('bulkField').value; return [key, findField('ping', key)[1]]; };
 
 function bulkModes() {
@@ -624,7 +713,9 @@ async function bulkApply() {
       return m;
     });
     const what = `${$('bulkField').selectedOptions[0].text} ${$('bulkMode').selectedOptions[0].text}${i ? ' ' + [v].flat().join(', ') : ''}`;
-    if (!confirm(T('Change {n} checks: {what}?', { n: changed.length, what }))) return;
+    const spam = changed.filter(m => remindersPerDay(m) >= TOO_MANY && emailSinksOf(m).length).length;
+    const warn = spam ? T('⚠ {n} of them would send hourly or more frequent reminder emails while FAIL.', { n: spam }) + '\n\n' : '';
+    if (!confirm(warn + T('Change {n} checks: {what}?', { n: changed.length, what }))) return;
     await api('POST', 'monitors/import', changed);
     show(T('{n} checks changed', { n: changed.length }), true);
     await load();
@@ -765,8 +856,8 @@ function openSink(s) {
   $('s_from').value = s?.from || '';
   $('s_to').value = s?.to || '';
   $('s_default').checked = s?.default !== false;
-  sinkVisible();
   $('s_on').value = s?.on || 'change';
+  sinkVisible();
   $('s_disabled').checked = !!s?.disabled;
   $('sinkEditor').hidden = false;
   $('sinkEditor').scrollIntoView({ behavior: 'smooth' });
@@ -877,6 +968,9 @@ $('sinkForm').onsubmit = saveSink;
 // show the fields of the chosen type
 function sinkVisible() {
   const email = $('s_type').value === 'email';
+  $('s_everyWarn').textContent = email && $('s_on').value === 'every'
+    ? T('⚠ Every check result becomes an email: one check every minute alone sends 1440 emails per day. "Every check" is meant for webhooks/loggers.')
+    : '';
   document.querySelectorAll('#sinkForm .wh').forEach(e => e.hidden = email);
   document.querySelectorAll('#sinkForm .em').forEach(e => e.hidden = !email);
   $('s_preset').value = '';
@@ -887,6 +981,7 @@ function sinkVisible() {
     : T('empty = status object. Example: {"text": "{icon} {name} is {STATE}: {msg}"}');
 }
 $('s_type').onchange = sinkVisible;
+$('s_on').onchange = sinkVisible;
 $('s_preset').replaceChildren(new Option(T('– choose –'), ''), ...PRESETS.map((p, i) => new Option(p[0], i)));
 $('s_preset').onchange = insertPreset;
 $('testSinkBtn').onclick = testSink;

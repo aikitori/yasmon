@@ -110,6 +110,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/monitors", get(list).post(create))
         .route("/api/monitors/import", post(import))
         .route("/api/monitors/{name}", put(update).delete(remove))
+        .route("/api/monitors/{name}/check", post(check_now))
         .route("/api/sinks", get(list_sinks).post(create_sink))
         .route("/api/sinks/test", post(test_sink))
         .route("/api/sinks/{name}", put(update_sink).delete(remove_sink))
@@ -295,6 +296,16 @@ async fn remove(State(app): S, h: HeaderMap, Path(name): Path<String>) -> Result
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Runs the check right away and returns its new status.
+async fn check_now(State(app): S, h: HeaderMap, Path(name): Path<String>) -> Result<Json<crate::Status>, Fail> {
+    auth(&app, &h)?;
+    match app.check_now(&name).await {
+        Some(Some(s)) => Ok(Json(s)),
+        Some(None) => Err((StatusCode::GATEWAY_TIMEOUT, format!("'{name}' did not finish in time"))),
+        None => Err((StatusCode::NOT_FOUND, format!("'{name}' is not running (disabled?)"))),
+    }
+}
+
 /// Bulk import: same names are replaced, new ones appended – all or nothing.
 async fn import(State(app): S, h: HeaderMap, Json(items): Json<Vec<Value>>) -> Result<StatusCode, Fail> {
     edit(&app, &h, List::Monitors, |list| {
@@ -373,6 +384,7 @@ async fn test_sink(State(app): S, h: HeaderMap, Json(v): Json<Value>) -> Result<
         failures: 1,
         latency_ms: 0.0,
         tags: vec!["test".into()],
+        runs: 0,
     };
     sink.deliver(&demo).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     Ok(StatusCode::NO_CONTENT)

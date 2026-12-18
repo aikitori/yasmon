@@ -47,15 +47,6 @@
   td.k { color: var(--muted); font-family: ui-monospace, monospace; font-size: .75rem; }
   tr.row.fail td.msg { color: var(--fail); }
   .foot { padding: .5rem 1rem; }
-  /* tag bar like Healthchecks: square boxes, colour = worst state */
-  .tags { display: flex; flex-wrap: wrap; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
-  .tags:empty { display: none; }
-  .tags button { padding: .12rem .45rem; font-size: .8rem; border-radius: 3px; line-height: 1.35;
-                 background: var(--idle-bg); border: 1px solid var(--line); color: var(--text); }
-  .tags button.warn { background: #f0ad4e; border-color: #f0ad4e; color: #1c1c1c; }
-  .tags button.fail { background: #d9534f; border-color: #d9534f; color: #fff; }
-  .tags button.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
-  .tags.filtering button:not(.on) { opacity: .45; }
   td .chip { margin-left: .35rem; cursor: pointer; border-radius: 3px; }
   #menuBtn, .facts { display: none; }
   /* phone: two-line list instead of the table; the hidden columns are in the opened row (.facts) */
@@ -393,7 +384,7 @@ async function detail(m, uptime) {
                         ['Failures', m.failures], ['24 h', pct(uptime)], ['Checked', ago(m.last_check)]])
     if (v) facts.append(el('dt', '', T(k)), el('dd', '', v));
   cell.append(facts, bar, svg, axis);
-  if (['ping', 'http', 'tcp'].includes(m.kind)) {
+  if (['ping', 'http', 'tcp', 'dns'].includes(m.kind)) {
     if (!det || det.name !== name || det.hours !== hours) {
       det?.chart?.dispose();
       det = { name, hours, div: el('div', 'chart'), chart: null };

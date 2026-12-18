@@ -168,7 +168,7 @@ fn mail(from: &str, to: &str, subject: String, body: String) -> Result<Message, 
 }
 
 /// "Name: Value" per line; empty lines are ignored.
-fn header_map(text: Option<&str>) -> Result<HeaderMap, String> {
+pub fn header_map(text: Option<&str>) -> Result<HeaderMap, String> {
     let mut map = HeaderMap::new();
     for line in text.unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (k, v) = line.split_once(':').ok_or(format!("header '{line}': colon missing"))?;
@@ -293,6 +293,7 @@ mod tests {
             failures: 3,
             latency_ms: 1.5,
             tags: vec!["0815".into(), "lager".into()],
+            runs: 0,
         }
     }
 
