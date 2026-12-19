@@ -254,3 +254,16 @@ function T(s, vars) {
   b.title = LANG === 'en' ? 'Deutsch' : 'English';
   b.onclick = () => { localStorage.setItem('yasmon_lang', LANG === 'en' ? 'de' : 'en'); location.reload(); };
 })();
+
+// Phone: the menu button in the header of every page; open or closed is remembered across the pages
+(function menuButton() {
+  const b = document.getElementById('menuBtn'), header = document.querySelector('.top');
+  if (!b) return;
+  const set = open => { header.classList.toggle('menu', open); b.ariaExpanded = open; };
+  set(localStorage.getItem('yasmon_menu') === 'open');
+  b.onclick = () => {
+    const open = !header.classList.contains('menu');
+    set(open);
+    localStorage.setItem('yasmon_menu', open ? 'open' : 'closed');
+  };
+})();

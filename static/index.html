@@ -48,19 +48,11 @@
   tr.row.fail td.msg { color: var(--fail); }
   .foot { padding: .5rem 1rem; }
   td .chip { margin-left: .35rem; cursor: pointer; border-radius: 3px; }
-  #menuBtn, .facts { display: none; }
+  .facts { display: none; }
   /* phone: two-line list instead of the table; the hidden columns are in the opened row (.facts) */
   @media (max-width: 700px) {
-    .top { flex-wrap: wrap; gap: .4rem .5rem; padding: .5rem .8rem; }
-    #menuBtn { display: block; order: 1; font-size: 1.2rem; line-height: 1; padding: .5rem .6rem; margin-left: auto; }
-    .top .spacer { display: none; }
     .sum { font-size: .85rem; }
-    .top input { order: 2; flex: 1 0 60%; width: auto; font-size: 16px; } /* below 16px iOS zooms in */
     #count { order: 3; } #count:empty { display: none; }
-    .top nav, #updated, #notifyBtn, #langBtn { order: 5; }
-    [hidden] { display: none !important; }
-    .top:not(.menu) :is(nav, #updated, #notifyBtn, #langBtn) { display: none; }
-    .top.menu::after { content: ""; order: 4; width: 100%; } /* line break before the menu */
     /* stays below the header while scrolling; --top-h follows the header height (menu open or closed) */
     .tags { flex-wrap: nowrap; overflow-x: auto; padding: .5rem .8rem; position: sticky; top: var(--top-h, 0); z-index: 4; }
     .tags button { flex: none; padding: .35rem .7rem; }
@@ -420,8 +412,6 @@ document.getElementById('q').oninput = load;
 // height of the sticky header for the sticky tag bar below it
 const header = document.querySelector('.top');
 new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', header.offsetHeight + 'px')).observe(header);
-document.getElementById('menuBtn').onclick = e =>
-  e.currentTarget.ariaExpanded = document.querySelector('.top').classList.toggle('menu');
 load();
 setInterval(load, 10000);
 </script>

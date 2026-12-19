@@ -20,10 +20,6 @@
   .pill.fail::before { animation: none; } /* past events, nothing ongoing */
   .foot { padding: .5rem 1rem; }
   @media (max-width: 700px) {
-    .top { flex-wrap: wrap; gap: .4rem .5rem; padding: .5rem .8rem; }
-    .top .spacer { display: none; }
-    .top #langBtn { margin-left: auto; }
-    .top input { order: 2; flex: 1 0 60%; width: auto; font-size: 16px; } /* below 16px iOS zooms in */
     table, tbody, td.empty { display: block; }
     thead { display: none; }
     tr.ev { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; align-items: center;
@@ -40,6 +36,7 @@
   <nav><a href="./">Status</a><a href="log" class="active">Log</a><a href="admin">Admin</a></nav>
   <div class="spacer"></div>
   <input id="q" type="text" placeholder="Search…" aria-label="Filter log">
+  <button type="button" id="menuBtn" class="ghost" aria-label="Menu" aria-expanded="false">☰</button>
   <button type="button" id="langBtn" class="ghost"></button>
 </header>
 <main>

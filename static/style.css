@@ -104,3 +104,18 @@ code { font-family: ui-monospace, monospace; font-size: .85em; background: var(-
 .tags button.fail { background: #d9534f; border-color: #d9534f; color: #fff; }
 .tags button.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
 .tags.filtering button:not(.on) { opacity: .45; }
+
+/* Phone: header of all pages with the navigation and buttons behind the menu button */
+#menuBtn { display: none; }
+@media (max-width: 700px) {
+  header.top { flex-wrap: wrap; gap: .4rem .5rem; padding: .5rem .8rem; }
+  header.top #menuBtn { display: block; order: 1; font-size: 1.2rem; line-height: 1; padding: .5rem .6rem; margin-left: auto; }
+  header.top .spacer { display: none; }
+  header.top input { order: 2; flex: 1 0 60%; width: auto; font-size: 16px; } /* below 16px iOS zooms in */
+  header.top :is(nav, #updated, #notifyBtn, #langBtn, #logoutBtn) { order: 5; }
+  header.top nav { gap: 0; }
+  header.top nav a, header.top :is(#langBtn, #logoutBtn) { padding: .35rem .6rem; }
+  [hidden] { display: none !important; }
+  header.top:not(.menu) :is(nav, #updated, #notifyBtn, #langBtn, #logoutBtn) { display: none; }
+  header.top.menu::after { content: ""; order: 4; width: 100%; } /* line break before the menu */
+}

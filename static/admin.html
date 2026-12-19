@@ -61,14 +61,8 @@
   footer.foot { padding: 1.5rem 1rem; text-align: center; font-size: .8rem; }
   footer.foot a { color: inherit; }
   details p { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
-  /* Phone: header and tabs in one line each, the tables as cards, the form in one column */
+  /* Phone: tabs in one line, the tables as cards, the form in one column */
   @media (max-width: 700px) {
-    .top { flex-wrap: wrap; gap: .3rem .4rem; padding: .5rem .8rem; }
-    .top nav { order: 5; flex: 1 0 100%; } /* second line: Status · Log · Admin */
-    .top nav a { padding: .35rem .7rem; }
-    .top .spacer { display: none; }
-    .top #langBtn { margin-left: auto; }
-    .top button { padding: .35rem .55rem; }
     main { padding: 1rem .7rem 2rem; }
     .tabs { overflow-x: auto; scrollbar-width: none; }
     .tabs a { padding: .5rem .7rem; white-space: nowrap; }
@@ -110,6 +104,7 @@
   <div class="brand">yasmon</div>
   <nav><a href="./">Status</a><a href="log">Log</a><a href="admin" class="active">Admin</a></nav>
   <div class="spacer"></div>
+  <button type="button" id="menuBtn" class="ghost" aria-label="Menu" aria-expanded="false">☰</button>
   <button type="button" id="langBtn" class="ghost"></button>
   <button type="button" id="logoutBtn" class="ghost" hidden>Log out</button>
 </header>
