@@ -30,7 +30,8 @@ page and the configuration. The UI is in German.
 - `ssh` and `script` take an optional interpreter such as `bash` or `python3`; it gets the (multi-line) command on stdin
 
 **Behaviour**
-- Dependencies: if a router is down, the checks behind it are skipped instead of alerting one by one
+- Dependencies: if a router is down, the checks behind it are skipped instead of alerting one by one; the
+  notification names them ("also affected: …")
 - Grace period: only fail after *n* failed checks in a row
 - Reminders: while a check stays FAIL, alert again after a time you set per check (e.g. `6h`)
 - Tags for filtering, a tag bar coloured by the worst state, bookmarkable filters (`/#tag=vpn`)

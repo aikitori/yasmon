@@ -365,12 +365,14 @@ impl App {
         let n = cfgs.len().max(1) as u32;
         let wake: HashMap<String, Arc<tokio::sync::Notify>> =
             cfgs.iter().map(|m| (m.name.clone(), Arc::default())).collect();
+        let affected: Vec<_> = cfgs.iter().map(|m| dependents(&m.name, &cfgs)).collect();
         let tasks = cfgs
             .into_iter()
+            .zip(affected)
             .enumerate()
-            .map(|(i, m)| {
+            .map(|(i, (m, affected))| {
                 let delay = Duration::from_secs(10) * i as u32 / n;
-                tokio::spawn(run(i, delay, wake[&m.name].clone(), m, shared.clone(), self.clone()))
+                tokio::spawn(run(i, delay, wake[&m.name].clone(), m, affected, shared.clone(), self.clone()))
             })
             .collect();
         let mut live = self.live.write().unwrap();
@@ -393,7 +395,44 @@ fn down_dependency(depends: &[String], all: &[Status]) -> Option<String> {
         .cloned()
 }
 
-async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: MonitorCfg, state: Shared, app: Arc<App>) {
+/// All checks that are skipped while `name` is down, also indirectly, in list order.
+fn dependents(name: &str, cfgs: &[MonitorCfg]) -> Vec<String> {
+    let mut down = HashSet::from([name]);
+    loop {
+        let before = down.len();
+        for m in cfgs {
+            if m.depends.iter().any(|d| down.contains(d.as_str())) {
+                down.insert(&m.name);
+            }
+        }
+        if down.len() == before {
+            break;
+        }
+    }
+    cfgs.iter().map(|m| m.name.clone()).filter(|n| n != name && down.contains(n.as_str())).collect()
+}
+
+/// Message of a FAIL notification with the dependent checks: they are skipped and stay silent themselves.
+fn with_affected(msg: &str, affected: &[String]) -> String {
+    const MAX: usize = 10;
+    if affected.is_empty() {
+        return msg.to_string();
+    }
+    let more = affected.len().saturating_sub(MAX);
+    let names = affected[..affected.len() - more].join(", ");
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("{msg} – also affected: {names}{more}")
+}
+
+async fn run(
+    idx: usize,
+    delay: Duration,
+    wake: Arc<tokio::sync::Notify>,
+    m: MonitorCfg,
+    affected: Vec<String>,
+    state: Shared,
+    app: Arc<App>,
+) {
     let d = &app.defaults;
     let timeout = m.timeout.unwrap_or(d.timeout);
     let fail_after = m.fail_after.unwrap_or(d.fail_after).max(1);
@@ -433,7 +472,7 @@ async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: Mon
         // A failure measures no response time (otherwise e.g. the timeout shows up as a spike in the
         // chart, also during the grace period while the state is still OK): the last value stays.
         let failed = matches!(outcome, Outcome::Fail(_));
-        let (snap, changed, alert) = {
+        let (mut snap, changed, alert) = {
             let mut s = state.write().unwrap();
             let st = &mut s[idx];
             let before = st.state;
@@ -452,6 +491,9 @@ async fn run(idx: usize, delay: Duration, wake: Arc<tokio::sync::Notify>, m: Mon
         };
         if let Err(e) = app.db.record(&snap, changed) {
             eprintln!("db ({}): {e}", snap.name);
+        }
+        if alert && snap.state == State::Fail {
+            snap.msg = with_affected(&snap.msg, &affected); // only in the notification, not in the history
         }
         // ponytail: sinks run serially in the check task; a slow webhook only delays this check
         let sinks = app.sinks.read().unwrap().clone();
@@ -549,6 +591,20 @@ mod tests {
         assert!(apply(&mut s, Outcome::Fail("".into()), 1, 7)); // Skipped -> FAIL alerts
         assert!(!apply(&mut s, Outcome::Skipped("".into()), 1, 8)); // FAIL -> Skipped is silent
         assert!(!apply(&mut s, Outcome::Ok("".into()), 1, 9)); // Skipped -> OK is silent
+    }
+
+    #[test]
+    fn affected_checks() {
+        let p = |n: &str, d: &[&str]| json!({"name": n, "type": "ping", "host": "h", "depends": d});
+        // listed before its dependency, indirect, and unrelated
+        let l = parse_monitors(&[p("c", &["b"]), p("a", &[]), p("b", &["a"]), p("x", &[])]).unwrap();
+        assert_eq!(dependents("a", &l), ["c", "b"]);
+        assert_eq!(dependents("b", &l), ["c"]);
+        assert!(dependents("x", &l).is_empty());
+        assert_eq!(with_affected("down", &[]), "down");
+        assert_eq!(with_affected("down", &dependents("a", &l)), "down – also affected: c, b");
+        let many: Vec<_> = (1..=12).map(|i| i.to_string()).collect();
+        assert!(with_affected("down", &many).ends_with("9, 10 and 2 more"));
     }
 
     #[test]
