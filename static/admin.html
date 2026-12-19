@@ -225,7 +225,7 @@
           <p id="s_presetHint" class="wh muted" style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem" hidden></p>
           <label for="s_template">JSON / text (optional)</label>
           <textarea id="s_template" rows="8" spellcheck="false"></textarea>
-          <p class="muted" data-i18n-html style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Placeholders: <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> (❌/✓) <code>{state_text}</code> (failed/successful) <code>{msg}</code> <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code> <code>{time}</code> <code>{since}</code> – in webhook payloads values are JSON-escaped; a result that is not JSON is sent as text (e.g. ntfy).</p>
+          <p class="muted" data-i18n-html style="grid-column: 2; margin: -.3rem 0 0; font-size: .8rem">Placeholders: <code>{name}</code> <code>{state}</code> <code>{STATE}</code> <code>{icon}</code> <code>{state_text}</code> (failed/successful) <code>{msg}</code> <code>{kind}</code> <code>{tags}</code> <code>{failures}</code> <code>{latency_ms}</code> <code>{time}</code> <code>{since}</code> – in webhook payloads values are JSON-escaped; a result that is not JSON is sent as text (e.g. ntfy).</p>
           <label for="s_headers" class="wh">Headers (optional)</label>
           <textarea id="s_headers" class="wh" rows="2" spellcheck="false" placeholder="Authorization: Bearer …&#10;one header per line"></textarea>
           <label for="s_on">Send on</label>
@@ -234,6 +234,11 @@
             <option value="every">every check (logger)</option>
           </select>
           <p id="s_everyWarn" class="warnline" role="status"></p>
+          <label for="s_icon_ok">Icon for OK</label>
+          <select id="s_icon_ok"></select>
+          <label for="s_icon_fail">Icon for FAIL</label>
+          <select id="s_icon_fail"></select>
+          <p id="s_iconHint" class="warnline" role="status"></p>
           <label for="s_default">Default channel</label>
           <label class="check"><input id="s_default" type="checkbox"> <span class="muted">used for checks without their own selection</span></label>
           <label for="s_disabled">Disabled</label>
@@ -899,6 +904,12 @@ const PRESETS = [
   "text": "{icon} {name} is {STATE}: {msg}"
 }`, ''],
 ];
+// choices for the {icon} placeholder, the first one is the default (as in sinks.rs); '' = no icon
+const ICONS = {
+  icon_ok: ['✅', '🟢', '✓', '👍', '🎉', ''],
+  icon_fail: ['🔴', '❌', '🚨', '⚠️', '🔥', ''],
+};
+
 function insertPreset() {
   const p = PRESETS[$('s_preset').value], t = $('s_template');
   const own = t.value.trim() && !PRESETS.some(x => x[1] === t.value);
@@ -945,6 +956,12 @@ function openSink(s) {
   $('s_from').value = s?.from || '';
   $('s_to').value = s?.to || '';
   $('s_default').checked = s?.default !== false;
+  for (const [id, icons] of Object.entries(ICONS)) {
+    const cur = s?.[id] ?? icons[0];
+    // a value set elsewhere (API, backup) stays selectable
+    $('s_' + id).replaceChildren(...[...new Set([...icons, cur])].map(i => new Option(i || T('none'), i)));
+    $('s_' + id).value = cur;
+  }
   $('s_on').value = s?.on || 'change';
   sinkVisible();
   $('s_disabled').checked = !!s?.disabled;
@@ -965,6 +982,8 @@ function sinkFromForm() {
     if (v('s_headers')) s.headers = v('s_headers');
   }
   if (v('s_template')) s.template = $('s_template').value;
+  // the defaults are not stored
+  for (const [id, icons] of Object.entries(ICONS)) if ($('s_' + id).value !== icons[0]) s[id] = $('s_' + id).value;
   if ($('s_disabled').checked) s.disabled = true;
   return s;
 }
@@ -1068,6 +1087,7 @@ function sinkVisible() {
   document.querySelectorAll('#sinkForm .em').forEach(e => e.hidden = !email);
   $('s_preset').value = '';
   insertPreset(); // nothing chosen: hides the hint
+  iconHint();
   for (const id of ['s_host', 's_from', 's_to']) $(id).required = email;
   $('s_url').required = !email;
   $('s_template').placeholder = email ? T('empty = standard mail text')
@@ -1076,7 +1096,14 @@ function sinkVisible() {
 $('s_type').onchange = sinkVisible;
 $('s_on').onchange = sinkVisible;
 $('s_preset').replaceChildren(new Option(T('– choose –'), ''), ...PRESETS.map((p, i) => new Option(p[0], i)));
-$('s_preset').onchange = insertPreset;
+$('s_preset').onchange = () => { insertPreset(); iconHint(); };
+$('s_template').addEventListener('input', iconHint);
+// an own template shows the icon only where it has the placeholder
+function iconHint() {
+  // mails have it in the subject; a webhook without a template sends the status object, without an icon
+  $('s_iconHint').textContent = $('s_type').value !== 'email' && !$('s_template').value.includes('{icon}')
+    ? T('The template does not contain {icon}, the icons are not shown.') : '';
+}
 $('testSinkBtn').onclick = testSink;
 $('backupBtn').onclick = downloadBackup;
 $('restoreFile').onchange = restoreBackup;

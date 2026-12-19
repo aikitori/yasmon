@@ -20,6 +20,8 @@ pub struct Sink {
     #[serde(default = "yes", rename = "default")]
     pub is_default: bool,
     #[serde(flatten)]
+    icons: Icons,
+    #[serde(flatten)]
     kind: Kind,
 }
 
@@ -113,7 +115,7 @@ impl Sink {
             Kind::Webhook { url, template, headers } => (url, template, headers),
             Kind::Email { host, port, security, username, password, from, to, template } => {
                 let body = template.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(MAIL_BODY);
-                let msg = mail(from, to, fill(MAIL_SUBJECT, s, false), fill(body, s, false))?;
+                let msg = mail(from, to, fill(MAIL_SUBJECT, s, &self.icons, false), fill(body, s, &self.icons, false))?;
                 let t = match security {
                     Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
                     Security::Starttls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
@@ -132,7 +134,7 @@ impl Sink {
             }
         };
         let body = match template.as_deref().filter(|t| !t.trim().is_empty()) {
-            Some(t) => fill(t, s, true),
+            Some(t) => fill(t, s, &self.icons, true),
             None => serde_json::to_string(s).unwrap(),
         };
         // a custom template may also be plain text (e.g. ntfy)
@@ -186,22 +188,40 @@ fn rfc3339(unix: u64) -> String {
         .unwrap()
 }
 
-fn icon(state: State) -> &'static str {
-    match state {
-        State::Fail => "\u{274C}", // ❌ CROSS MARK
-        State::Ok => "\u{2713}",   // ✓ CHECK MARK
-        _ => "⚪",
+/// The {icon} placeholder, selectable per notification.
+#[derive(Deserialize)]
+struct Icons {
+    #[serde(default = "icon_ok", rename = "icon_ok")]
+    ok: String,
+    #[serde(default = "icon_fail", rename = "icon_fail")]
+    fail: String,
+}
+
+fn icon_ok() -> String {
+    "✅".into()
+}
+fn icon_fail() -> String {
+    "🔴".into()
+}
+
+impl Icons {
+    fn get(&self, state: State) -> &str {
+        match state {
+            State::Fail => &self.fail,
+            State::Ok => &self.ok,
+            _ => "⚪",
+        }
     }
 }
 
 /// Placeholders of the custom payload; the list is also shown in the admin form.
-fn placeholder(key: &str, s: &Status) -> Option<String> {
+fn placeholder(key: &str, s: &Status, icons: &Icons) -> Option<String> {
     Some(match key {
         "name" => s.name.clone(),
         "kind" => s.kind.into(),
         "state" => s.state.as_str().into(),
         "STATE" => s.state.as_str().to_uppercase(),
-        "icon" => icon(s.state).into(),
+        "icon" => icons.get(s.state).into(),
         "state_text" => match s.state {
             State::Fail => "failed",
             State::Ok => "successful",
@@ -221,13 +241,13 @@ fn placeholder(key: &str, s: &Status) -> Option<String> {
 
 /// Replaces {placeholders} in one pass. With `json`, values are JSON-escaped (without quotes)
 /// so they fit into "…" of a JSON template. Unknown ones like {"a": …} stay as they are.
-fn fill(tpl: &str, s: &Status, json: bool) -> String {
+fn fill(tpl: &str, s: &Status, icons: &Icons, json: bool) -> String {
     let mut out = String::new();
     let mut rest = tpl;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let value = rest[1..].find('}').and_then(|j| Some((j, placeholder(&rest[1..=j], s)?)));
+        let value = rest[1..].find('}').and_then(|j| Some((j, placeholder(&rest[1..=j], s, icons)?)));
         match value {
             Some((j, v)) => {
                 if json {
@@ -298,26 +318,50 @@ mod tests {
         }
     }
 
+    /// the default icons
+    fn icons() -> Icons {
+        serde_json::from_value(json!({})).unwrap()
+    }
+
+    #[test]
+    fn selectable_icons() {
+        let sink = |extra: Value| -> Sink {
+            let mut v = json!({"name": "n", "type": "webhook", "url": "http://x"});
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        let mut s = status();
+        let show = |k: &Sink, s: &Status| fill("{icon}", s, &k.icons, true);
+        let (old, own) = (sink(json!({})), sink(json!({"icon_ok": "🟢", "icon_fail": "🚨"})));
+        assert_eq!((show(&old, &s), show(&own, &s)), ("🔴".into(), "🚨".into()));
+        s.state = State::Ok;
+        assert_eq!((show(&old, &s), show(&own, &s)), ("✅".into(), "🟢".into()));
+    }
+
     #[test]
     fn template() {
         let s = status();
-        let out =
-            fill(r#"{"title": "{name} is {STATE}", "tags": "{tags}", "x": {failures}, "keep": "{unknown}"}"#, &s, true);
+        let out = fill(
+            r#"{"title": "{name} is {STATE}", "tags": "{tags}", "x": {failures}, "keep": "{unknown}"}"#,
+            &s,
+            &icons(),
+            true,
+        );
         let v: Value = serde_json::from_str(&out).expect(&out);
         assert_eq!(v["title"], "0815 Lager – \"Router\" is FAIL");
         assert_eq!(v["tags"], "0815, lager");
         assert_eq!(v["x"], 3);
         assert_eq!(v["keep"], "{unknown}");
-        assert_eq!(fill("{msg} at {time}", &s, true), "Host 192.0.2.1 is not alive at 2026-12-14T08:00:00Z");
-        assert_eq!(fill("{icon} {state_text}", &s, true), "❌ failed");
+        assert_eq!(fill("{msg} at {time}", &s, &icons(), true), "Host 192.0.2.1 is not alive at 2026-12-14T08:00:00Z");
+        assert_eq!(fill("{icon} {state_text}", &s, &icons(), true), "🔴 failed");
     }
 
     #[test]
     fn email() {
         let s = status();
         // plain text: no JSON escaping of the quotes in the name
-        assert_eq!(fill(MAIL_SUBJECT, &s, false), "❌ 0815 Lager – \"Router\": FAIL");
-        assert!(fill(MAIL_BODY, &s, false).contains("Host 192.0.2.1 is not alive\n"));
+        assert_eq!(fill(MAIL_SUBJECT, &s, &icons(), false), "🔴 0815 Lager – \"Router\": FAIL");
+        assert!(fill(MAIL_BODY, &s, &icons(), false).contains("Host 192.0.2.1 is not alive\n"));
         assert!(mail("yasmon <y@example.com>", "a@example.com, b@example.com", "s".into(), "b".into()).is_ok());
         assert!(mail("y@example.com", " ", "s".into(), "b".into()).unwrap_err().contains("to missing"));
         assert!(mail("kaputt", "a@example.com", "s".into(), "b".into()).unwrap_err().contains("from"));
@@ -343,9 +387,10 @@ mod tests {
         let mut v = json!({"name": "t", "type": "webhook", "url": "https://example.com", "format": "teams"});
         migrate(&mut v);
         assert!(v.get("format").is_none());
-        let card: Value = serde_json::from_str(&fill(v["template"].as_str().unwrap(), &status(), true)).unwrap();
+        let card: Value =
+            serde_json::from_str(&fill(v["template"].as_str().unwrap(), &status(), &icons(), true)).unwrap();
         let body = &card["attachments"][0]["content"]["body"];
-        assert_eq!(body[0]["text"], "❌ 0815 Lager – \"Router\" is FAIL");
+        assert_eq!(body[0]["text"], "🔴 0815 Lager – \"Router\" is FAIL");
         assert_eq!(
             body[2]["facts"][2]["value"],
             "{{DATE(2026-12-14T08:00:00Z, SHORT)}} {{TIME(2026-12-14T08:00:00Z)}}"
