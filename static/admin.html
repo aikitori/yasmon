@@ -18,6 +18,13 @@
   .chipbox { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding: .3rem .4rem; min-height: 2.4rem;
              border: 1px solid var(--line); border-radius: 8px; background: var(--bg); cursor: text; }
   .chipbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .chipbox { position: relative; scroll-margin-top: 7rem; } /* below the sticky header */
+  .suggest { position: absolute; left: -1px; right: -1px; top: calc(100% + 3px); z-index: 4; max-height: 15rem; overflow-y: auto;
+             background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+  .suggest[hidden] { display: none; }
+  .suggest button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: .5rem .7rem; font-weight: 400;
+                    overflow-wrap: anywhere; }
+  .suggest button:is(:hover, .on) { background: var(--idle-bg); }
   .chipbox .chips { display: contents; }
   .chipbox .chip { display: inline-flex; align-items: center; gap: .2rem; font-size: .8rem; padding: .1rem .2rem .1rem .55rem; }
   .chipbox .chip .x { border: 0; background: none; color: inherit; padding: 0 .3rem; font-size: 1rem; line-height: 1; opacity: .7; }
@@ -581,7 +588,8 @@ const SUGGEST = {
 };
 
 // List field as chips: Enter/comma adds, × or Backspace (in the empty field) removes.
-// Suggestions via a native <datalist> of single values. The values live in box.values.
+// Own suggestion list instead of <datalist>: Firefox on Android does not show that one.
+// Tap/click or arrow keys + Enter pick, Escape closes. The values live in box.values.
 function chipInput(key, initial, candidates, placeholder) {
   const box = el('div', 'chipbox');
   box.values = [...(initial || [])];
@@ -590,9 +598,34 @@ function chipInput(key, initial, candidates, placeholder) {
   Object.assign(input, { type: 'text', id: 'f_' + key, placeholder });
   input.dataset.key = key;
   input.dataset.kind = 'chips';
-  const list = el('datalist');
-  list.id = 'dl_' + key;
-  input.setAttribute('list', list.id);
+  input.autocomplete = 'off';
+  const list = el('div', 'suggest');
+  list.id = 'sg_' + key;
+  list.hidden = true;
+  list.setAttribute('role', 'listbox');
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-controls', list.id);
+  let active = -1; // highlighted suggestion
+
+  // after picking, too: an open list would cover the next field; typing or tapping the field reopens it
+  const close = () => { active = -1; list.hidden = true; input.setAttribute('aria-expanded', false); };
+  const suggest = () => {
+    const q = input.value.trim().toLowerCase();
+    const found = (candidates?.() || []).filter(c => !box.values.includes(c) && c.toLowerCase().includes(q));
+    active = Math.min(active, found.length - 1);
+    list.replaceChildren(...found.map((c, i) => {
+      const b = button(c, i === active ? 'on' : '', () => { active = -1; add(c); close(); });
+      b.tabIndex = -1;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', i === active);
+      return b;
+    }));
+    list.hidden = !found.length || document.activeElement !== input;
+    input.setAttribute('aria-expanded', !list.hidden);
+    list.children[active]?.scrollIntoView({ block: 'nearest' });
+  };
+  // keep the focus in the field while tapping or scrolling the list, otherwise blur closes it first
+  list.addEventListener('mousedown', e => e.preventDefault());
 
   const draw = () => {
     chips.replaceChildren(...box.values.map(v => {
@@ -602,7 +635,7 @@ function chipInput(key, initial, candidates, placeholder) {
       c.append(x);
       return c;
     }));
-    list.replaceChildren(...(candidates?.() || []).filter(c => !box.values.includes(c)).map(c => new Option(c)));
+    suggest();
   };
   const add = text => {
     for (const t of text.split(',').map(x => x.trim()).filter(Boolean)) if (!box.values.includes(t)) box.values.push(t);
@@ -610,14 +643,32 @@ function chipInput(key, initial, candidates, placeholder) {
     draw();
   };
   input.addEventListener('keydown', e => {
-    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); add(input.value); }
+    const n = list.hidden ? 0 : list.children.length;
+    if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      active = e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n : active) - 1;
+      suggest();
+    } else if (n && active >= 0 && e.key === 'Enter') { e.preventDefault(); list.children[active].click(); }
+    else if (n && e.key === 'Escape') close();
+    else if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); add(input.value); }
     else if (e.key === 'Backspace' && !input.value && box.values.length) { box.values.pop(); draw(); }
   });
-  // picking from the suggestion list arrives as an input event without a key press
-  input.addEventListener('input', e => {
-    if ((!e.inputType || e.inputType === 'insertReplacementText') && candidates?.().includes(input.value)) add(input.value);
+  input.addEventListener('input', () => {
+    active = -1;
+    // phone keyboards send no usable key for the comma; also splits a pasted list
+    input.value.includes(',') ? add(input.value) : suggest();
   });
-  input.addEventListener('focus', draw); // keep suggestions current (e.g. after a rename)
+  // list below the visible part (screen edge or phone keyboard, which opens after the focus): move the field up
+  const reveal = () => {
+    if (!list.hidden && list.getBoundingClientRect().bottom > (window.visualViewport?.height ?? innerHeight))
+      box.scrollIntoView({ block: 'start' });
+  };
+  input.addEventListener('focus', () => { // draw: keep suggestions current (e.g. after a rename)
+    draw(); reveal();
+    window.visualViewport?.addEventListener('resize', reveal);
+  });
+  input.addEventListener('click', () => { suggest(); reveal(); });
+  input.addEventListener('blur', () => { close(); window.visualViewport?.removeEventListener('resize', reveal); });
   box.onclick = e => { if (e.target === box || e.target === chips) input.focus(); };
   box.append(chips, input, list);
   draw();
